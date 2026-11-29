@@ -15,6 +15,8 @@ Want to explore the underlying mathematics, launch a live 3D observatory for you
 | **TruReturing Core** | Open formal mathematics library: conjectures, computation, Lean 4 proofs, and the verified Truth DAG | [the-omega-institute/trureturing](https://github.com/the-omega-institute/trureturing) |
 | **TruReturing Books** | Living bilingual mathematical monographs continuously built from verified Lean theorems | [the-omega-institute/trureturing-books](https://github.com/the-omega-institute/trureturing-books) |
 
+TruReturing Core includes Levent Alpöge’s Lean proof of the Riemann hypothesis and its generalization to Dirichlet L-functions. Import `D5.S3.Zeros.GRH` to use the five public theorems. [Lean source](https://github.com/the-omega-institute/trureturing/blob/dev/D5/S3/Zeros/GRH.lean) · [Proof path in Books](https://the-omega-institute.github.io/trureturing-books/omega-unification/en/ch03-riemann-zeros-fejer-and-landau.html#thm-ou-ch03-imported-rh)
+
 ## Architecture & interactive views
 
 The observatory renders in plain HTML, CSS, JavaScript, and WebGL2 with no frontend build step, runtime CDN, or mandatory browser login:
