@@ -29,7 +29,7 @@ The observatory renders in plain HTML, CSS, JavaScript, and WebGL2 with no front
   - **Holo (星穹)**: Classic deep-space observatory.
   - **Matrix (矩阵)**: Pure `0 / 1` binary flashing & cascading 3D code construct with radar-swept floor grid.
   - **Light (曜白)**: Sunlit celestial astrolabe drafting gallery with engraved meridian rings and frosted-crystal monoliths.
-- **Bilingual (`中 | EN`) & mobile-first responsive layout**: Dedicated two-row mobile header, portrait FOV framing, and fullscreen scrollable department cabins and relay sheets on phones.
+- **Bilingual (`EN | 中`) & mobile-first responsive layout**: English is the default for new visitors. Use [`?lang=en`](https://live.trureturing.org/?lang=en) or [`?lang=zh`](https://live.trureturing.org/?lang=zh) to open a specific language; explicit links take precedence over a saved language choice. Switching updates the current link and saved preference, translates loading states, accessible labels, department decks, dispatch history, conjecture cards, and assistant controls, and keeps embedded-view caches separate by language. Dedicated two-row mobile header, portrait FOV framing, and fullscreen scrollable department cabins and relay sheets on phones.
 
 ## Using the NyxID Assistant & Alexandra Voice Tour
 
