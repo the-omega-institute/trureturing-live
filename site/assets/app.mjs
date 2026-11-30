@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 const i18n = () => (typeof window !== 'undefined' ? window.TrureI18n : null);
-const curLang = () => i18n()?.getLang?.() || 'zh';
+const curLang = () => i18n()?.getLang?.() || 'en';
 const isEn = () => curLang() === 'en';
 const L = (zh, en) => (isEn() ? en : zh);
 const tr = (key, fallback, vars = null) => {
@@ -22,8 +22,10 @@ const langDeptResp = (dOrId, fallback = '') => {
   const fb = deptObj?.responsibility || fallback || '';
   return i18n() && id ? i18n().deptResp(id, fb) : fb;
 };
-const langGalaxyName = cl => (i18n() ? i18n().galaxyName(cl) : (cl?.zh || cl?.name || ''));
+const langGalaxyName = cl => (i18n() ? i18n().galaxyName(cl) : (cl?.name || ''));
 const langExecLabel = exec => (isEn() ? tr(`exec_${exec}`, execution[exec] || 'Research') : (execution[exec] || '共同研究'));
+const englishText = (value, fallback = '') => /\p{Script=Han}/u.test(String(value || '')) ? fallback : String(value || fallback);
+const editorialCopy = record => isEn() ? record?.en : (record?.zh || record);
 const ns = 'http://www.w3.org/2000/svg';
 const liveURL = 'https://trureturing-live-reader.vercel.app/api/live';
 const cacheKey = 'trureturing-live.hive.content.v7';
@@ -120,6 +122,11 @@ const hubMeta = {
   outreach: { tag: 'SEC.02 · 223 COLLABORATING SCHOLARS', title: '对外合作 · 223 位学者联机', titleEn: 'Scholar Outreach · 223 Collaborating' },
   review: { tag: 'BRANCH A · ON-DEMAND RED-TEAM', title: '独立评审 · 红队支路', titleEn: 'Independent Review · Red-Team Rail' },
   studio: { tag: 'BRANCH B · ON-DEMAND FOUNDRY', title: '工具与表达 · 基建支路', titleEn: 'Tools & Studio · Foundry Rail' }
+};
+const hubTagsZh = {
+  direction: '人的方向 · 全局指引', research: '一区 · 猜想攻关', books: '一区 · 理论书写',
+  verification: '核心 00 · Lean 验证', publication: '二区 · 论文与 Mathesis',
+  outreach: '二区 · 学者合作', review: '支路 A · 独立评审', studio: '支路 B · 工具与表达'
 };
 
 const deptColors = {
@@ -314,7 +321,7 @@ function humanTitle(value) {
     if (!text) return 'Advancing proof from open problem';
     if (SOURCE_LABEL_EN[text]) return SOURCE_LABEL_EN[text];
     if (/用蓝色标记无公理的 Lean 定理/.test(text)) return 'Book template: highlight axiom-free Lean theorems in blue';
-    return text;
+    return englishText(text, 'Research update');
   }
   const patterns = [
     [/qubit-qutrit product-anchor|arbitrary MUB pairs/i, '任意 MUB 对上的量子比特–三态乘积锚点凸性'],
@@ -396,16 +403,15 @@ function humanTitle(value) {
 }
 
 function copyFor(a) {
-  if (!isEn()) {
-    const copies = state.snapshot?.editorial?.questions || {};
-    const direct = copies[editorialKey(a.task)];
-    if (direct) return { ...direct, canonical: key(a.task), hasEditorial: true };
-    const refs = (a.references || []).filter(ref => ref.repository === a.task?.repository);
-    const match = refs.find(ref => copies[editorialKey(ref)]);
-    if (match) return { ...copies[editorialKey(match)], canonical: key(match), hasEditorial: true };
-  }
+  const copies = state.snapshot?.editorial?.questions || {};
+  const direct = editorialCopy(copies[editorialKey(a.task)]);
+  if (direct) return { ...direct, canonical: key(a.task), hasEditorial: true };
+  const refs = (a.references || []).filter(ref => ref.repository === a.task?.repository);
+  const match = refs.find(ref => editorialCopy(copies[editorialKey(ref)]));
+  if (match) return { ...editorialCopy(copies[editorialKey(match)]), canonical: key(match), hasEditorial: true };
   const book = a.department === 'books';
-  const title = humanTitle(a.label);
+  const title = isEn() && !englishText(a.label) && a.task
+    ? `Research thread #${a.task.number}` : humanTitle(a.label);
   const text = String(a.label || '');
   const area = book
     ? L('理论书写', 'Monographs')
@@ -551,7 +557,7 @@ function cleanHumanExcerpt(raw, fallback) {
     .replace(/\b[a-f0-9]{7,64}\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!text || noisyLogPattern.test(raw || '')) return fallback;
+  if (!text || noisyLogPattern.test(raw || '') || (isEn() && !englishText(text))) return fallback;
   return text.length > 96 ? `${text.slice(0, 96)}…` : text;
 }
 
@@ -793,6 +799,7 @@ function cleanWorkTitle(a, d) {
     const linked = findLinkedTaskActivity(a.task);
     if (linked) return copyFor(linked).title;
   }
+  if (isEn() && !englishText(a.label)) return copyFor(a).title;
   const translated = humanTitle(a.label);
   if (translated && translated !== sourceLabel(a) && !isGenericAutomationTitle(translated)) return translated;
   if (a.task && ['research', 'books'].includes(d?.id)) return copyFor(a).title;
@@ -1169,7 +1176,7 @@ function renderHive() {
     cell.title.textContent = langDeptLabel(d);
     const roleTagEl = cell.button.querySelector('.cell-role-tag');
     if (roleTagEl) roleTagEl.textContent = langDeptRole(d.id, deptRoles[d.id] || '');
-    if (cell.mode) cell.mode.textContent = d.execution === 'human' ? 'HUMAN LOOP' : langExecLabel(d.execution);
+    if (cell.mode) cell.mode.textContent = d.execution === 'human' ? L('人的方向指引', 'HUMAN LOOP') : langExecLabel(d.execution);
     cell.status.textContent = missions[mIdx] || departmentState(d);
     renderCellSeats(d, cell.seats);
     cell.button.setAttribute('aria-pressed', String(d.id === state.selected));
@@ -2000,7 +2007,7 @@ function renderDepartmentLens(d) {
   if (hubEl) {
     hubEl.classList.toggle('is-running', Boolean(runCount));
     hubEl.replaceChildren(
-      element('span', meta.tag, 'map-hub-code'),
+      element('span', isEn() ? meta.tag : (hubTagsZh[d.id] || '部门枢纽'), 'map-hub-code'),
       element('strong', isEn() ? (meta.titleEn || langDeptLabel(d)) : meta.title, 'map-hub-title'),
       element(
         'span',
@@ -2071,11 +2078,11 @@ function renderDepartmentLens(d) {
 
     // Subtle spatial column headers
     svg.append(
-      svgText(76, 24, L('IN // 上游输入', 'IN // UPSTREAM'), 'zoom-zone-label'),
-      svgText(310, 24, L('STREAMS // 并行通道', 'STREAMS // CHANNELS'), 'zoom-zone-label'),
-      svgText(590, 24, L('CORE // 部门枢纽', 'CORE // DECK HUB'), 'zoom-zone-label'),
-      svgText(872, 24, L('ACTIVE // 流转线索', 'ACTIVE // THREADS'), 'zoom-zone-label'),
-      svgText(1122, 24, L('OUT // 下游交棒', 'OUT // DOWNSTREAM'), 'zoom-zone-label')
+      svgText(76, 24, L('上游输入', 'IN // UPSTREAM'), 'zoom-zone-label'),
+      svgText(310, 24, L('并行通道', 'STREAMS // CHANNELS'), 'zoom-zone-label'),
+      svgText(590, 24, L('部门枢纽', 'CORE // DECK HUB'), 'zoom-zone-label'),
+      svgText(872, 24, L('流转线索', 'ACTIVE // THREADS'), 'zoom-zone-label'),
+      svgText(1122, 24, L('下游交棒', 'OUT // DOWNSTREAM'), 'zoom-zone-label')
     );
 
     const drawBeam = (x1, y1, x2, y2, cls, extra = {}) => {
@@ -2807,11 +2814,11 @@ function renderBooks() {
 
 function renderPapers() {
   const publications = state.snapshot?.publications || [];
-  const copies = isEn() ? {} : (state.snapshot?.editorial?.papers || {});
+  const copies = state.snapshot?.editorial?.papers || {};
   const container = $('#paper-cards');
   container.replaceChildren();
   for (const paper of publications.slice(0, 6)) {
-    const copy = copies[paper.id];
+    const copy = editorialCopy(copies[paper.id]);
     const card = element('article', '', 'paper-card');
     if (paper.image) {
       const img = document.createElement('img');
@@ -2825,12 +2832,13 @@ function renderPapers() {
       card.append(img);
     }
     const content = element('div', '', 'paper-content');
-    const title = external(copy?.title || paper.title, paper.url, 'paper-title');
-    title.title = paper.title;
+    const titleText = copy?.title || (isEn() ? englishText(paper.title_en || paper.title, 'Research paper') : (paper.zh_title || paper.title));
+    const title = external(titleText, paper.url, 'paper-title');
+    title.title = titleText;
     content.append(
       element('span', /preprint/i.test(paper.status || '') ? L('预印本', 'Preprint') : L('研究论文', 'Research Paper'), 'paper-type'),
       title,
-      element('p', copy?.summary || paper.summary || '', 'paper-summary'),
+      element('p', copy?.summary || (isEn() ? englishText(paper.en_summary || paper.summary) : (paper.zh_summary || paper.summary || '')), 'paper-summary'),
       element('div', paper.authors || '', 'paper-authors')
     );
     card.append(content);
@@ -2926,14 +2934,14 @@ function conjectureRecords() {
     const rec = {
       id: item.id || normUrl || item.title,
       verdict,
-      title: isEn() ? (item.title || item.zh_title) : (item.zh_title || item.title),
-      enTitle: item.title,
-      area: isEn() ? (AREA_ZH_TO_EN[areaRaw] || areaRaw) : areaRaw,
+      title: isEn() ? englishText(item.title, 'Archived conjecture') : (item.zh_title || item.title),
+      enTitle: englishText(item.title),
+      area: isEn() ? (AREA_ZH_TO_EN[areaRaw] || englishText(areaRaw, 'Math Research')) : areaRaw,
       summary: isEn()
-        ? (item.en_summary || (verdict === 'refuted' ? 'Formally verified refutation / obstruction archived in Lean 4.' : 'Formally certified theorem archived in Lean 4.'))
+        ? englishText(item.en_summary, verdict === 'refuted' ? 'Formally verified refutation / obstruction archived in Lean 4.' : 'Formally certified theorem archived in Lean 4.')
         : (item.summary || ''),
       url: item.proof_url || '',
-      evidenceKind: isEn() ? (EVIDENCE_ZH_TO_EN[evRaw] || evRaw) : evRaw,
+      evidenceKind: isEn() ? (EVIDENCE_ZH_TO_EN[evRaw] || englishText(evRaw, 'Archived evidence')) : evRaw,
       settledAt: item.settled_at || '',
       live: false
     };
@@ -2956,7 +2964,7 @@ function conjectureRecords() {
       id: a.id,
       verdict,
       title: cleanWorkTitle(a, department(a.department) || { id: a.department }),
-      enTitle: a.label || '',
+      enTitle: englishText(a.label),
       area: copy?.area || L('数学研究', 'Math Research'),
       summary: a.kind === 'task'
         ? L('已结案的公开研究单元，结论与验证路径已归档。', 'Closed public research unit with archived verdict and verification trail.')
@@ -3011,7 +3019,6 @@ function renderConjectures() {
       element('span', `${rec.area} · ${rec.evidenceKind}`, 'mono-meta')
     );
     const titleEl = element('strong', rec.title, 'conjecture-card-title');
-    if (rec.enTitle && rec.enTitle !== rec.title) titleEl.title = rec.enTitle;
     const sub = element('p', rec.summary || rec.enTitle || '', 'conjecture-card-sub');
     const foot = element('div', '', 'conjecture-card-foot');
     const dt = rec.settledAt && Number.isFinite(timestamp(rec.settledAt)) ? (rec.live ? relative(rec.settledAt) : rec.settledAt.slice(0, 10)) : L('已归档', 'Archived');
@@ -3225,9 +3232,9 @@ const holoWorld = {
 };
 
 const LAYER_PRESETS = {
-  mix:     { pitch:  0.23, dist: 26.2, lookY: 2.55, lookZ: -0.35, stationAlpha: 1.00, galaxyAlpha: 1.00, minPitch: -0.02, maxPitch: 0.78, tag: 'MIX · 天地星阵', tagEn: 'MIX · 3-STRATA PANORAMA' },
-  station: { pitch:  0.29, dist: 22.0, lookY: 1.95, lookZ: -0.45, stationAlpha: 1.00, galaxyAlpha: 0.18, minPitch:  0.14, maxPitch: 0.78, tag: 'STATION · 阿卡西之眼与 24/7 活态环路', tagEn: 'STATION · AKASHA EYE & 24/7 ACTIVE LOOP' },
-  galaxy:  { pitch:  0.34, dist: 27.4, lookY: 2.50, lookZ: -0.55, stationAlpha: 0.00, galaxyAlpha: 1.15, minPitch: -0.24, maxPitch: 0.78, tag: 'GALAXY · 环绕真值星系', tagEn: 'COSMOS · ORBITAL TRUTH GALAXIES' }
+  mix:     { pitch:  0.23, dist: 26.2, lookY: 2.55, lookZ: -0.35, stationAlpha: 1.00, galaxyAlpha: 1.00, minPitch: -0.02, maxPitch: 0.78, tag: '混合 · 天地星阵', tagEn: 'MIX · 3-STRATA PANORAMA' },
+  station: { pitch:  0.29, dist: 22.0, lookY: 1.95, lookZ: -0.45, stationAlpha: 1.00, galaxyAlpha: 0.18, minPitch:  0.14, maxPitch: 0.78, tag: '空间站 · 阿卡西之眼与 24/7 活态环路', tagEn: 'STATION · AKASHA EYE & 24/7 ACTIVE LOOP' },
+  galaxy:  { pitch:  0.34, dist: 27.4, lookY: 2.50, lookZ: -0.55, stationAlpha: 0.00, galaxyAlpha: 1.15, minPitch: -0.24, maxPitch: 0.78, tag: '星空 · 环绕真值星系', tagEn: 'COSMOS · ORBITAL TRUTH GALAXIES' }
 };
 
 const holoCam = {
@@ -4167,7 +4174,7 @@ const GALAXY_NODE_PICK_PX = 16;
 const TRUTH_SOURCE_BLOB = 'https://github.com/the-omega-institute/trureturing/blob';
 const NODE_ROLE_ZH = { hub: '枢纽定理', interface: '接口定理', bridge: '桥接定理', foundation: '基础定理', internal: '内部定理', 'specialized-leaf': '专门叶定理' };
 const NODE_ROLE_EN = { hub: 'Hub Theorem', interface: 'Interface', bridge: 'Bridge', foundation: 'Foundation', internal: 'Internal Theorem', 'specialized-leaf': 'Specialized Leaf' };
-const galaxyDetail = { status: 'idle', data: null, picks: [], hoverKey: null, selectedKey: null, selectedNode: null, bounds: null, tracePath: null };
+const galaxyDetail = { status: 'idle', data: null, picks: [], hoverKey: null, selectedKey: null, selectedNode: null, selectedConjectureId: null, bounds: null, tracePath: null };
 
 // Pure BFS Proof Path Tracer on real Truth DAG edges + details prereqs:
 // - endIdx == null: traces backward from startIdx to lowest-layer foundation/axiom roots (up to maxHops)
@@ -4411,23 +4418,31 @@ function renderGalaxyNodeCard(info, x, y, bounds) {
   }
 }
 
-function openLanternConjectureCard(lantern) {
-  const rec = lantern?.rec;
-  if (!rec) return;
+function lanternConjectureInfo(rec) {
   const isRef = rec.verdict === 'refuted';
-  const bounds = galaxyDetail.bounds || { left: 16, top: 116, right: window.innerWidth - 310, bottom: window.innerHeight - 80 };
-  const info = {
+  return {
     badge: isRef ? tr('lantern_badge_refuted', '✦ 猜想提灯 · 反驳 / 障碍') : tr('lantern_badge_proved', '✦ 猜想提灯 · 已证明'),
     isNew: !isRef,
-    title: isEn() ? (rec.enTitle || rec.title || 'Settled Conjecture') : (rec.title || rec.enTitle || '已归档猜想成果'),
-    module: isEn() ? '' : (rec.enTitle && rec.enTitle !== rec.title ? rec.enTitle : ''),
+    title: rec.title || L('已归档猜想成果', 'Settled Conjecture'),
+    module: '',
     summary: rec.summary || L('已通过 Lean 形式验证或反例证伪的永久归档成果。', 'Archived conjecture formally verified or refuted in Lean 4.'),
     meta: [rec.area || L('数学研究', 'Math Research'), rec.evidenceKind || L('Lean 归档', 'Lean Archive'), rec.settledAt ? relative(rec.settledAt) : ''].filter(Boolean),
     href: rec.url || '',
     linkLabel: tr('lantern_read_btn', '在内置浏览器阅读证明 ↗'),
     canTrace: false
   };
-  renderGalaxyNodeCard(info, lantern.x, lantern.y, bounds);
+}
+
+function openLanternConjectureCard(lantern) {
+  const rec = lantern?.rec;
+  if (!rec) return;
+  galaxyDetail.selectedConjectureId = rec.id;
+  galaxyDetail.selectedKey = null;
+  galaxyDetail.selectedNode = null;
+  galaxyDetail.tracePath = null;
+  const isRef = rec.verdict === 'refuted';
+  const bounds = galaxyDetail.bounds || { left: 16, top: 116, right: window.innerWidth - 310, bottom: window.innerHeight - 80 };
+  renderGalaxyNodeCard(lanternConjectureInfo(rec), lantern.x, lantern.y, bounds);
   sciFiAudio.playGalaxy();
   if (!state.quiet && !reduced) {
     xpFx.bursts.push({ kind: 'ring', x: lantern.x, y: lantern.y, rgb: isRef ? [246, 182, 118] : [248, 224, 158], start: performance.now(), dur: 820, maxR: 44, width: 2.0 });
@@ -4784,6 +4799,7 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
 }
 
 function closeGalaxyNodeCard() {
+  galaxyDetail.selectedConjectureId = null;
   galaxyDetail.selectedKey = null;
   galaxyDetail.selectedNode = null;
   galaxyDetail.tracePath = null;
@@ -4890,7 +4906,8 @@ function openGalaxyNode(node, shiftKey = false) {
     galaxyDetail.tracePath = null;
   }
   galaxyDetail.selectedKey = galaxyNodeKey(node);
-  galaxyDetail.selectedNode = { kind: node.kind, idx: node.idx, module: node.module, cid: node.cid, nx: node.nx, ny: node.ny, nz: node.nz };
+  galaxyDetail.selectedConjectureId = null;
+  galaxyDetail.selectedNode = { ...node };
   holoCam.galaxyZoomScale = 1.0;
   const bounds = galaxyDetail.bounds || { left: 12, top: 116, right: window.innerWidth - 12, bottom: window.innerHeight - 80 };
   const links = node.kind === 'star' ? nodeLinks(node.idx) : null;  // used only when the details lack full counts
@@ -6535,7 +6552,7 @@ function xpArrive(item, target, now) {
       // Tier A: Ice-blue / silver prism shuttle into Mathesis Review & Preprint Platform!
       for (let k = 0; k < 2; k++) xpFx.bursts.push({ kind: 'prism', x, y, rgb: XP_ICE, start: now + k * 140, dur: 980, maxR: 56 + k * 30, width: 2.4 - k * 0.6 });
       xpFx.bursts.push({ kind: 'sparks', x, y, rgb: XP_ICE, start: now, dur: 1150, parts: xpParticles(26, 175, 110) });
-      xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb: XP_ICE, start: now, dur: 2100, text: L('LEVEL UP · 论文跃迁', 'LEVEL UP · PAPER SHIPPED'), sub: L('自动论文工厂 → Mathesis 审稿平台', 'Auto-Paper Factory → Mathesis Review'), size: 22, rise: 42, pop: true });
+      xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb: XP_ICE, start: now, dur: 2100, text: L('成果进阶 · 论文跃迁', 'LEVEL UP · PAPER SHIPPED'), sub: L('自动论文工厂 → Mathesis 审稿平台', 'Auto-Paper Factory → Mathesis Review'), size: 22, rise: 42, pop: true });
       flashXpCell(item.deptId, 'is-level-up', 1600);
       spawnHoloPulse(item.deptId, 1.2);
       spawnSpokeFlare('publication', 'outreach');
@@ -6545,7 +6562,7 @@ function xpArrive(item, target, now) {
     if (item.fx === 'outreach') {
       // Tier B: Warm amber long-range collaboration sync with verified external scholars!
       for (let k = 0; k < 2; k++) xpFx.bursts.push({ kind: 'ring', x, y, rgb: XP_AMBER, start: now + k * 150, dur: 940, maxR: 58 + k * 34, width: 2.4 - k * 0.6 });
-      xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb: XP_AMBER, start: now, dur: 1950, text: 'OUTREACH SYNC', sub: isEn() ? `Mathesis ⇄ ${outreachScholarCount()} Collaborating Scholars` : `Mathesis ⇄ ${outreachScholarCount()} 位合作学者双向同步`, size: 20, rise: 40, pop: true });
+      xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb: XP_AMBER, start: now, dur: 1950, text: L('学术交流同步', 'OUTREACH SYNC'), sub: isEn() ? `Mathesis ⇄ ${outreachScholarCount()} Collaborating Scholars` : `Mathesis ⇄ ${outreachScholarCount()} 位合作学者双向同步`, size: 20, rise: 40, pop: true });
       flashXpCell(item.deptId, 'is-level-up', 1400);
       spawnHoloPulse(item.deptId, 1.15);
       spawnSpokeFlare('outreach', 'research');
@@ -6554,7 +6571,7 @@ function xpArrive(item, target, now) {
     }
     for (let k = 0; k < 3; k++) xpFx.bursts.push({ kind: 'ring', x, y, rgb, start: now + k * 140, dur: 950, maxR: 64 + k * 38, width: 3.2 - k * 0.7 });
     xpFx.bursts.push({ kind: 'sparks', x, y, rgb, start: now, dur: 1300, parts: xpParticles(36, 230, 160) });
-    xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb, start: now, dur: 2100, text: 'LEVEL UP', sub: `${langDeptLabel(department(item.deptId) || item.deptId, '')} · ${item.label} +1`, size: 26, rise: 48, pop: true });
+    xpFx.bursts.push({ kind: 'text', deptId: item.deptId, x, y: top, rgb, start: now, dur: 2100, text: L('成果进阶', 'LEVEL UP'), sub: `${langDeptLabel(department(item.deptId) || item.deptId, '')} · ${item.label} +1`, size: 26, rise: 48, pop: true });
     flashXpCell(item.deptId, 'is-level-up', 1700);
     spawnHoloPulse(item.deptId, 1.25);
     if (xpFlowTarget[item.deptId]) spawnSpokeFlare(item.deptId, xpFlowTarget[item.deptId]);
@@ -6943,7 +6960,7 @@ function syncInstituteRealm(overrideTotal = null) {
         rgb: XP_GOLD,
         start: now,
         dur: 2500,
-        text: `LEVEL UP · ${tr('stage_prefix', '境·')}${r.roman} ${realmLabel}`,
+        text: `${L('成果进阶', 'LEVEL UP')} · ${tr('stage_prefix', '境·')}${r.roman} ${realmLabel}`,
         sub: isEn() ? `Verified theorems crossed ${r.min.toLocaleString()}` : `自动验证突破 ${r.min.toLocaleString()} 定理`,
         size: 25,
         rise: 52,
@@ -7031,7 +7048,7 @@ function launchLogClickComet(rowEl, entry) {
         flashXpCell(entry.deptId, 'is-xp-hit', 700);
         xpFx.bursts.push({ kind: 'ring', x: pt.x, y: pt.y, rgb: col, start: tArr, dur: 640, maxR: 42, width: 2.0 });
         const top = xpTextTop(entry.deptId, pt.y - (pt.r || 30) * 0.85, tArr);
-        xpFx.bursts.push({ kind: 'text', deptId: entry.deptId, x: pt.x, y: top, rgb: col, start: tArr, dur: 1100, text: `⌖ ${entry.tag || 'LIVE'}`, size: 12.5, rise: 24 });
+        xpFx.bursts.push({ kind: 'text', deptId: entry.deptId, x: pt.x, y: top, rgb: col, start: tArr, dur: 1100, text: `⌖ ${logTag(entry.tag || 'LIVE')}`, size: 12.5, rise: 24 });
       }
     });
   }
@@ -7163,12 +7180,14 @@ function buildSciFiLogPool() {
   return pool.length ? pool : [{ tag: 'BOOT', tone: 'cyan', deptId: 'verification', text: L('正在接入全院实时研究战报流…', 'Connecting to live institute dispatch stream…') }];
 }
 
+const logTag = tag => isEn() ? tag : ({VERIFY:'核验',CODEX:'书稿',PAPER:'论文',FORGE:'工具',PROOF:'证明',AUDIT:'评审',BRIDGE:'桥梁',COLLAB:'合作',ARCH:'指引',INTEL:'动态',RELAY:'接力',HUB:'枢纽',BOOT:'接入',IDLE:'待命',LIVE:'实时'}[tag] || tag);
+
 function sciFiLogRow(entry, fresh, clock) {
   const row = element('button', '', `scifi-log-line is-${entry.tone || 'cyan'}${fresh ? ' is-fresh' : ''}`);
   row.type = 'button';
   row.append(
     element('span', clock, 'log-ts'),
-    element('span', entry.tag, 'log-tag'),
+    element('span', logTag(entry.tag), 'log-tag'),
     element('span', entry.text, 'log-msg')
   );
   if (entry.deptId) {
@@ -7225,7 +7244,7 @@ function collectSciFiLogHistory() {
     const entry = activityLogEntry(a);
     if (!entry) continue;
     const plan = xpPlanFor(a);
-    scifiLog.history.set(key, { ...entry, key, at: a.at, t, tier: plan.tier, xpFx: plan.fx || 'routine', galaxyCid: plan.galaxyCid ?? null, xpLabel: plan.label });
+    scifiLog.history.set(key, { ...entry, activity: a, key, at: a.at, t, tier: plan.tier, xpFx: plan.fx || 'routine', galaxyCid: plan.galaxyCid ?? null, xpLabel: plan.label });
     added.add(key);
   }
   if (scifiLog.history.size > LOG_SCROLLBACK) {
@@ -7315,7 +7334,7 @@ function announceMatrixArrivals(added) {
 function updateLogBadge() {
   const badge = $('#log-rate-badge');
   if (!badge) return;
-  let text = L('LATEST · 最新在下', 'LIVE · NEWEST AT BOTTOM');
+  let text = L('实时 · 最新在下', 'LIVE · NEWEST AT BOTTOM');
   if (scifiLog.mode === 'cycle') {
     text = reduced ? L('轮播 · 系统已减少动态', 'CYCLE · REDUCED MOTION')
       : state.quiet ? L('轮播 · 静看中暂停', 'CYCLE · CALM PAUSED')
@@ -9825,7 +9844,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
 }
 
 $('#galaxy-back-btn')?.addEventListener('click', () => {
-  if (galaxyDetail.selectedKey || galaxyDetail.selectedNode) closeGalaxyNodeCard();
+  if (galaxyDetail.selectedKey || galaxyDetail.selectedNode || galaxyDetail.selectedConjectureId) closeGalaxyNodeCard();
   else exitGalaxyMainView(performance.now());
 });
 $('#galaxy-home-btn')?.addEventListener('click', () => {
@@ -9887,18 +9906,22 @@ function applyLayer(layer) {
   if (next === 'station' && truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) {
     exitGalaxyMainView(performance.now());
   }
-  const hint = $('#hive-hover-hint');
-  if (hint) {
-    hint.textContent = next === 'galaxy'
-      ? tr('hint_galaxy', '浩瀚星空真值 DAG 穹顶 · 点击任意星系飞入节点网络 · Shift+划动拨弦')
-      : next === 'station'
-        ? tr('hint_station', '24/7 活态轨道空间站 · 实时循环产线与滑轨支路 · 点击部门飞入舱内')
-        : tr('hint_mix', '周天星阵环绕天地 · 拖拽环视（双击复位） · 点击星海拨弦 · 按 Space 灵识扫频');
-  }
+  updateLayerHint(next);
   if (changed) {
     if (next === 'galaxy') void loadStarfieldEvidence();
     if (next !== 'galaxy') for (const cell of state.cells.values()) showStationLabel(cell, 4000);
     sciFiAudio.playLayer(next);
+  }
+}
+
+function updateLayerHint(layer = state.layer) {
+  const hint = $('#hive-hover-hint');
+  if (hint) {
+    hint.textContent = layer === 'galaxy'
+      ? tr('hint_galaxy', '浩瀚星空真值 DAG 穹顶 · 点击任意星系飞入节点网络 · Shift+划动拨弦')
+      : layer === 'station'
+        ? tr('hint_station', '24/7 活态轨道空间站 · 实时循环产线与滑轨支路 · 点击部门飞入舱内')
+        : tr('hint_mix', '周天星阵环绕天地 · 拖拽环视（双击复位） · 点击星海拨弦 · 按 Space 灵识扫频');
   }
 }
 
@@ -10034,7 +10057,11 @@ function applyLanguage(code) {
   syncNyxDragTitles();
 
   // Rebuild live dispatch log wall in the newly chosen language (no stale mixed-language rows!)
-  scifiLog.history.clear();
+  for (const [key, entry] of scifiLog.history) {
+    const translated = activityLogEntry(entry.activity);
+    if (translated) scifiLog.history.set(key, { ...entry, ...translated, xpLabel: xpPlanFor(entry.activity).label });
+    else scifiLog.history.delete(key);
+  }
   scifiLog.painted = false;
   scifiLog.seeded = false;
   scifiLog.cursor = 0;
@@ -10070,9 +10097,22 @@ function applyLanguage(code) {
     info.canTrace = node.kind === 'star';
     info.starIdx = node.idx;
     renderGalaxyNodeCard(info, null, null, galaxyDetail.bounds);
+  } else if (galaxyDetail.selectedConjectureId && !$('#galaxy-node-card')?.hidden) {
+    const rec = conjectureRecords().find(r => r.id === galaxyDetail.selectedConjectureId);
+    if (rec) renderGalaxyNodeCard(lanternConjectureInfo(rec), null, null, galaxyDetail.bounds);
   }
 
-  applyLayer(state.layer);
+  // Transient captions were produced in the previous language.
+  xpFx.queue.length = 0;
+  xpFx.flights.length = 0;
+  xpFx.bursts.length = 0;
+  $('#live-announcement').textContent = '';
+  if (!$('#inline-browser')?.hidden) {
+    const href = inlineBrowser.history[inlineBrowser.index];
+    if (href) showInlineBrowserRoute(resolveInlineBrowserRoute(href));
+  }
+
+  updateLayerHint();
   const zenBtn = $('#hud-zen-toggle');
   if (zenBtn) {
     const zen = $('#research-room')?.classList.contains('is-hud-zen');
@@ -10083,7 +10123,7 @@ function applyLanguage(code) {
 
 for (const langBtn of document.querySelectorAll('[data-lang-btn]')) {
   langBtn.addEventListener('click', () => {
-    applyLanguage(langBtn.dataset.langBtn || 'zh');
+    applyLanguage(langBtn.dataset.langBtn || 'en');
   });
 }
 
@@ -10091,11 +10131,11 @@ window.addEventListener('resize', () => renderHoloSky(), { passive: true });
 
 // Slide-Up Translucent FUI Telemetry Drawer (collapsed at rest so 3D space fills 100% of screen!)
 const dockTitles = {
-  'live-ops': 'TELEMETRY // LEAN CI 检验灯阵与跨部门接力',
-  'questions': 'RESEARCH // 当前在研课题索引',
-  'conjectures': 'ARCHIVE // 猜想解决与反驳档案库（永久归档 + Lean 实时合入）',
-  'publications': 'ARCHIVE // 双语书稿与公开论文',
-  'ecosystem': 'INFRA // 公开研究仓库与 Rust 开源模板'
+  'live-ops': '遥测 // Lean CI 检验灯阵与跨部门接力',
+  'questions': '研究 // 当前在研课题索引',
+  'conjectures': '档案 // 猜想解决与反驳档案库（永久归档 + Lean 实时合入）',
+  'publications': '档案 // 双语书稿与公开论文',
+  'ecosystem': '基础 // 公开研究仓库与 Rust 开源模板'
 };
 
 const dockTitlesEn = {
@@ -10390,7 +10430,7 @@ async function readStarfield({section, domainId, query = '', connected = false, 
   }
   if (section === 'lanterns') {
     const records = conjectureRecords().filter(rec => inDomain(matchGalaxyCidForText([rec.area, rec.title, rec.enTitle].join(' '))));
-    return skyPage(records, offset, rec => ({title: rec.enTitle || rec.title, verdict: rec.verdict,
+    return skyPage(records, offset, rec => ({title: rec.title, verdict: rec.verdict,
       provenance: rec.live ? 'inferred from public activity' : 'curated ledger', evidence: rec.evidenceKind,
       recordedAt: rec.settledAt, ...(rec.live ? {} : {summary: rec.summary.slice(0, 260)}),
       source: safeURL(rec.url), target: 'lantern:' + rec.id}));
@@ -10459,7 +10499,7 @@ async function showSkyRecord(target, signal) {
   const cid = matchGalaxyCidForText([rec.area, rec.title, rec.enTitle].join(' '));
   if (!showGuideScene('galaxy:' + cid)) return skyUnavailable('The galaxy could not be opened.');
   openLanternConjectureCard({rec, x: window.innerWidth * 0.5, y: window.innerHeight * 0.5});
-  return {ok: true, value: {opened: target, verdict: rec.verdict, title: rec.enTitle || rec.title, source: safeURL(rec.url)}};
+  return {ok: true, value: {opened: target, verdict: rec.verdict, title: rec.title, source: safeURL(rec.url)}};
 }
 
 function registerDashboardTools({ host, z }) {
@@ -10984,7 +11024,7 @@ const ibDuration = (a, b) => {
     ? (s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`)
     : (s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`);
 };
-const IB_KIND_LABEL = { 'github-pr': 'Pull Request', 'github-issue': 'Issue', 'github-run': 'Actions 运行', 'github-commit': '提交', 'github-blob': '源码', 'github-release': '发布', 'github-repo': '仓库', frame: '网页', blocked: '外部站点' };
+const IB_KIND_LABEL = { 'github-pr': '合并请求', 'github-issue': '议题', 'github-run': 'Actions 运行', 'github-commit': '提交', 'github-blob': '源码', 'github-release': '发布', 'github-repo': '仓库', frame: '网页', blocked: '外部站点' };
 const IB_KIND_LABEL_EN = { 'github-pr': 'Pull Request', 'github-issue': 'Issue', 'github-run': 'Actions Run', 'github-commit': 'Commit', 'github-blob': 'Source', 'github-release': 'Release', 'github-repo': 'Repository', frame: 'Web Page', blocked: 'External Site' };
 const ibKindLabel = kind => (isEn() ? (IB_KIND_LABEL_EN[kind] || '') : (IB_KIND_LABEL[kind] || ''));
 
@@ -11025,7 +11065,7 @@ pre.code span::before{counter-increment:line;content:counter(line);display:inlin
 
 function ibPage(route, body) {
   const light = document.documentElement.dataset.theme === 'light' ? 'light' : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><base href="https://github.com/"><style>${IB_DOC_CSS}</style></head><body class="${light}">`
+  return `<!doctype html><html lang="${isEn() ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><base href="https://github.com/"><style>${IB_DOC_CSS}</style></head><body class="${light}">`
     + `<div class="kind">${htmlEscape(ibKindLabel(route.kind))} · ${htmlEscape(`${route.owner}/${route.repo}`)}</div>${body}</body></html>`;
 }
 
@@ -11156,10 +11196,11 @@ function showInlineBrowserRoute(route) {
     );
     return;
   }
-  const cached = inlineBrowser.cache.get(route.href);
+  const localeKey = `${curLang()}:${route.href}`;
+  const cached = inlineBrowser.cache.get(localeKey);
   const show = html => {
     if (token !== inlineBrowser.token) return;
-    inlineBrowser.cache.set(route.href, html);
+    inlineBrowser.cache.set(localeKey, html);
     native.setAttribute('srcdoc', html);
     native.hidden = false;
     status.hidden = true;
@@ -11228,7 +11269,7 @@ document.addEventListener('click', event => {
   box?.querySelector('[data-ib="reload"]')?.addEventListener('click', () => {
     const href = inlineBrowser.history[inlineBrowser.index];
     if (!href) return;
-    inlineBrowser.cache.delete(href);
+    inlineBrowser.cache.delete(`${curLang()}:${href}`);
     const frame = box.querySelector('.ib-frame');
     if (frame && !frame.hidden) frame.setAttribute('src', 'about:blank');
     showInlineBrowserRoute(resolveInlineBrowserRoute(href));

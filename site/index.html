@@ -1,22 +1,22 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en" data-lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#04070c">
-  <meta name="description" content="trureturing live：24/7 AI 数学研究院 3D 矩阵架构指挥大屏。四学部独立架构、Lean 形式验证桥梁与跨部门研究接力。">
-  <title>TRURETURING // LIVE · 3D 矩阵架构指挥大屏</title>
+  <meta name="description" content="trureturing live: a 24/7 3D observatory for mathematical research, Lean formal verification, and cross-department research relays." data-i18n-content="page_description">
+  <title>TRURETURING // LIVE · 3D AI Math Observatory</title>
   <link rel="preconnect" href="https://trureturing-live-reader.vercel.app" crossorigin>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/app.css?v=hive-v60">
-  <script defer src="assets/i18n.js?v=growth-stage1"></script>
+  <script defer src="assets/i18n.js?v=locales-v2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
   <script defer src="assets/gl-engine.js?v=station-geometry1"></script>
-  <script type="module" src="assets/app.mjs?v=research-headline"></script>
+  <script type="module" src="assets/app.mjs?v=locales-v2"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
-  <a class="skip-link" href="#institute" data-i18n="skip_link">进入 3D 全息指挥大屏</a>
+  <a class="skip-link" href="#institute" data-i18n="skip_link">Enter 3D Observatory</a>
   <div class="fui-scan-sweep" id="fui-scan-sweep" aria-hidden="true"></div>
   <canvas class="xp-layer" id="xp-layer" aria-hidden="true"></canvas>
 
@@ -25,43 +25,43 @@
     <header class="fui-top">
       <div class="fui-top-left">
         <a class="brand" href="./">
-          <img src="assets/mark.svg" width="26" height="26" alt="">
+          <img src="assets/mark.svg" width="26" height="26" alt>
           <span class="brand-name">TRURETURING <em>// LIVE</em></span>
         </a>
-        <span class="connection" id="connection"><i></i><span data-i18n="connecting">正在连接</span></span>
+        <span class="connection" id="connection"><i></i><span data-i18n="connecting">Connecting</span></span>
         <div class="institute-metrics" id="institute-metrics">
-          <span data-i18n="connecting_stream">正在接入全息流</span>
+          <span data-i18n="connecting_stream">Connecting telemetry stream</span>
         </div>
       </div>
 
       <div class="fui-top-right">
-        <div class="layer-switcher" role="group" aria-label="空间图层">
-          <button type="button" data-layer="galaxy" aria-pressed="false" data-i18n="layer_galaxy" data-i18n-title="layer_galaxy_title" title="宏大 3D 星空真值 DAG 穹顶">星系</button>
-          <button type="button" data-layer="station" aria-pressed="false" data-i18n="layer_station" data-i18n-title="layer_station_title" title="聚焦 24/7 悬浮轨道空间站与实时产出闭环">空间站</button>
-          <button type="button" data-layer="mix" aria-pressed="true" data-i18n="layer_mix" data-i18n-title="layer_mix_title" title="地面 · 轨道空间站 · 星空三层全景">混合</button>
+        <div class="layer-switcher" role="group" aria-label="Spatial layers" data-i18n-aria="layers_label">
+          <button type="button" data-layer="galaxy" aria-pressed="false" data-i18n="layer_galaxy" data-i18n-title="layer_galaxy_title" title="Grand 3D Truth DAG Starfield Cosmos">Cosmos</button>
+          <button type="button" data-layer="station" aria-pressed="false" data-i18n="layer_station" data-i18n-title="layer_station_title" title="Focus on 24/7 Orbital Station &amp; Active Research Loop">Station</button>
+          <button type="button" data-layer="mix" aria-pressed="true" data-i18n="layer_mix" data-i18n-title="layer_mix_title" title="3-Strata Panorama: Mirror Floor · Orbital Station · Truth Cosmos">Hybrid</button>
         </div>
-        <div class="style-switcher" role="group" aria-label="空间渲染风格">
-          <button type="button" data-look="holo" aria-pressed="true" data-i18n-title="look_holo_title" title="深空星穹观测站（默认）"><i class="swatch-holo"></i><span data-i18n="look_holo">星穹</span></button>
-          <button type="button" data-look="matrix" aria-pressed="false" data-i18n-title="look_matrix_title" title="黑客帝国磷光矩阵风格"><i class="swatch-matrix"></i><span data-i18n="look_matrix">矩阵</span></button>
-          <button type="button" data-look="light" aria-pressed="false" data-i18n-title="look_light_title" title="高对比曜白建筑沙盘"><i class="swatch-maquette"></i><span data-i18n="look_light">曜白</span></button>
+        <div class="style-switcher" role="group" aria-label="Rendering style" data-i18n-aria="looks_label">
+          <button type="button" data-look="holo" aria-pressed="true" data-i18n-title="look_holo_title" title="Deep-Space Observatory (Default)"><i class="swatch-holo"></i><span data-i18n="look_holo">Holo</span></button>
+          <button type="button" data-look="matrix" aria-pressed="false" data-i18n-title="look_matrix_title" title="The Matrix Cyber-Phosphor Style"><i class="swatch-matrix"></i><span data-i18n="look_matrix">Matrix</span></button>
+          <button type="button" data-look="light" aria-pressed="false" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight"><i class="swatch-maquette"></i><span data-i18n="look_light">Light</span></button>
         </div>
-        <div class="lang-switcher" id="lang-switcher" role="group" aria-label="Language">
-          <button type="button" data-lang-btn="zh" aria-pressed="true" title="简体中文">中</button>
-          <button type="button" data-lang-btn="en" aria-pressed="false" title="English">EN</button>
+        <div class="lang-switcher" id="lang-switcher" role="group" aria-label="Language" data-i18n-aria="language_label">
+          <button type="button" data-lang-btn="en" aria-pressed="true" title="English" lang="en">EN</button>
+          <button type="button" data-lang-btn="zh" aria-pressed="false" title="简体中文" lang="zh-CN">中</button>
         </div>
-        <div class="mode-switch" role="group" aria-label="现场视图">
-          <button type="button" data-mode="organization" aria-pressed="true" data-i18n="mode_org">3D 架构</button>
-          <button type="button" data-mode="journey" aria-pressed="false" data-i18n="mode_journey">接力轨迹</button>
+        <div class="mode-switch" role="group" aria-label="Live views" data-i18n-aria="views_label">
+          <button type="button" data-mode="organization" aria-pressed="true" data-i18n="mode_org">3D Grid</button>
+          <button type="button" data-mode="journey" aria-pressed="false" data-i18n="mode_journey">Relay</button>
         </div>
-        <button class="follow-button" id="follow-live" type="button" aria-pressed="true"><i></i><span data-i18n="follow_live">跟随</span></button>
-        <button class="hud-icon-btn" id="hud-zen-toggle" type="button" aria-pressed="false" data-i18n="hud_zen" data-i18n-title="hud_zen_title" title="隐藏右侧面板，纯享 3D 空间">纯净</button>
-        <button class="hud-icon-btn" id="motion-toggle" type="button" aria-pressed="false" data-i18n="motion_quiet" data-i18n-title="motion_quiet_title" title="暂停旋转 / 静看">静看</button>
-        <button class="hud-icon-btn fullscreen-button" id="expand-room" type="button" aria-pressed="false" aria-label="进入全屏" data-i18n-title="fullscreen_title" title="全屏显示">
+        <button class="follow-button" id="follow-live" type="button" aria-pressed="true"><i></i><span data-i18n="follow_live">Follow</span></button>
+        <button class="hud-icon-btn" id="hud-zen-toggle" type="button" aria-pressed="false" data-i18n="hud_zen" data-i18n-title="hud_zen_title" title="Hide right console for full-bleed 3D space">Zen</button>
+        <button class="hud-icon-btn" id="motion-toggle" type="button" aria-pressed="false" data-i18n="motion_quiet" data-i18n-title="motion_quiet_title" title="Pause orbital motion / calm mode">Calm</button>
+        <button class="hud-icon-btn fullscreen-button" id="expand-room" type="button" aria-pressed="false" aria-label="Enter fullscreen" data-i18n-title="fullscreen_title" title="Toggle fullscreen" data-i18n-aria="fullscreen_label">
           <svg class="fs-enter" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
           <svg class="fs-exit" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
-          <span data-i18n="fullscreen_enter">全屏</span>
+          <span data-i18n="fullscreen_enter">Full</span>
         </button>
-        <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换星穹 / 曜白" data-i18n-title="look_light_title" title="切换深空星穹 / 高对比曜白">☀</button>
+        <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch Holo / Light" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight" data-i18n-aria="theme_label">☀</button>
       </div>
     </header>
 
@@ -69,18 +69,18 @@
 
     <div id="inline-browser" class="inline-browser" hidden>
       <div class="ib-backdrop" data-ib-backdrop></div>
-      <section class="ib-window" role="dialog" aria-modal="true" aria-label="内置浏览器">
+      <section class="ib-window" role="dialog" aria-modal="true" aria-label="Embedded browser" data-i18n-aria="browser_label">
         <header class="ib-bar">
-          <button type="button" class="ib-btn" data-ib="back" aria-label="后退">‹</button>
-          <button type="button" class="ib-btn" data-ib="forward" aria-label="前进">›</button>
-          <button type="button" class="ib-btn" data-ib="reload" aria-label="刷新">⟳</button>
+          <button type="button" class="ib-btn" data-ib="back" aria-label="Go back" data-i18n-aria="browser_back">‹</button>
+          <button type="button" class="ib-btn" data-ib="forward" aria-label="Go forward" data-i18n-aria="browser_forward">›</button>
+          <button type="button" class="ib-btn" data-ib="reload" aria-label="Reload" data-i18n-aria="browser_reload">⟳</button>
           <div class="ib-address"><span class="ib-kind"></span><span class="ib-url"></span></div>
-          <a class="ib-btn ib-out" data-ib-out href="#" target="_blank" rel="noopener noreferrer" data-i18n="ib_open_new">新标签打开 ↗</a>
-          <button type="button" class="ib-btn ib-close" data-ib="close" aria-label="关闭">×</button>
+          <a class="ib-btn ib-out" data-ib-out href="#" target="_blank" rel="noopener noreferrer" data-i18n="ib_open_new">Open New Tab ↗</a>
+          <button type="button" class="ib-btn ib-close" data-ib="close" aria-label="Close" data-i18n-aria="close">×</button>
         </header>
         <div class="ib-body">
-          <iframe class="ib-frame" title="内置浏览器网页" referrerpolicy="no-referrer" allow="fullscreen" hidden></iframe>
-          <iframe class="ib-native" title="内置浏览器内容" sandbox="allow-same-origin" hidden></iframe>
+          <iframe class="ib-frame" title="Embedded web page" referrerpolicy="no-referrer" allow="fullscreen" hidden data-i18n-title="browser_page"></iframe>
+          <iframe class="ib-native" title="Embedded content" sandbox="allow-same-origin" hidden data-i18n-title="browser_content"></iframe>
           <div class="ib-status" hidden></div>
         </div>
       </section>
@@ -88,7 +88,7 @@
 
     <!-- Full-Viewport 100vw x 100vh 3D Holographic Citadel Room -->
     <main class="research-room" id="research-room">
-      <div class="hive-board" id="hive-board" role="group" aria-label="3D 全息研究院架构大屏；拖拽旋转视角，滚轮推进，悬浮预览部门，点击飞入部门全息舱">
+      <div class="hive-board" id="hive-board" role="group" aria-label="3D research observatory. Drag to orbit, scroll to zoom, hover to preview a department, and click to enter its deck." data-i18n-aria="board_label">
         <canvas id="holo-gl" class="holo-gl-canvas" aria-hidden="true"></canvas>
         <canvas id="holo-3d" class="holo-3d-canvas" aria-hidden="true"></canvas>
 
@@ -97,10 +97,10 @@
         <svg id="hive-badges" class="hive-overlay-svg" viewBox="0 0 1000 740" preserveAspectRatio="none" aria-hidden="true"></svg>
 
         <!-- Projected Floating Chrono-Metaverse 3D Landmark Callouts -->
-        <div id="hive-cells" class="hive-cells"><p class="loading">正在初始化 3D 全息建筑群…</p></div>
+        <div id="hive-cells" class="hive-cells"><p class="loading" data-i18n="loading_scene">Initializing the 3D observatory…</p></div>
         <div id="galaxy-back-bar" class="galaxy-back-bar" hidden>
-          <button type="button" id="galaxy-back-btn" class="galaxy-back-btn" data-i18n="back_panorama">← 返回全景</button>
-          <button type="button" id="galaxy-home-btn" class="galaxy-home-btn" data-i18n="home_panorama" hidden>返回全景</button>
+          <button type="button" id="galaxy-back-btn" class="galaxy-back-btn" data-i18n="back_panorama">← Panorama</button>
+          <button type="button" id="galaxy-home-btn" class="galaxy-home-btn" data-i18n="home_panorama" hidden>Panorama</button>
         </div>
         <div id="growth-observations" hidden></div>
         <template id="growth-observation-template">
@@ -114,42 +114,41 @@
 
         <!-- Subtle Cinema Telemetry Corner Readout -->
         <div class="fui-corner-telemetry" aria-hidden="true">
-          <span class="fui-coord visually-hidden" id="board-clock">MATRIX CONSTRUCT // 24·7 INSTITUTE GRID</span>
-          <span class="fui-orbit-hint" id="hive-hover-hint">周天星阵环绕天地 · 拖拽环视（双击复位） · 点击星海拨弦 · 按 Space 灵识扫频</span>
+          <span class="fui-coord visually-hidden" id="board-clock" data-i18n="board_clock">MATRIX CONSTRUCT // 24·7 RESEARCH GRID</span>
+          <span class="fui-orbit-hint" id="hive-hover-hint" data-i18n="hint_mix">3-Strata Observatory · Drag to orbit (dbl-click reset) · Click sky to strum · Space for Sonar</span>
         </div>
 
         <!-- Authentic Automated Cultivation Realm Progress + Tactile Sonar / Cinema / Genesis Console -->
         <div class="scene-controls">
-          <div class="human-console" id="human-console" role="region" aria-label="全院自动境界与观测控制台">
+          <div class="human-console" id="human-console" role="region" aria-label="Research progress and observatory controls" data-i18n-aria="controls_label">
             <button type="button" class="human-tool-btn" id="growth-preview-replay" hidden>
-              <i aria-hidden="true">⟳</i><span data-i18n="growth_replay">重播增长</span>
+              <i aria-hidden="true">⟳</i><span data-i18n="growth_replay">Replay growth</span>
             </button>
-            <div class="human-rank-pill" id="realm-pill" data-i18n-title="realm_title" title="由全院 24/7 自动化 Lean 形式验证与冻结定理总数实时驱动，仅真实科研突破自动进阶">
-              <span class="human-lv" id="realm-stage">境·IV</span>
-              <span class="human-rank-name" id="realm-name">化神</span>
+            <div class="human-rank-pill" id="realm-pill" data-i18n-title="realm_title" title="Driven live by verified Lean theorems across the institute; advances only on real breakthroughs">
+              <span class="human-lv" id="realm-stage" data-i18n="realm_initial_stage">TIER IV</span>
+              <span class="human-rank-name" id="realm-name" data-i18n="realm_initial_name">Ascension</span>
               <span class="human-xp-track" aria-hidden="true"><i id="realm-xp-fill" style="width: 67%"></i></span>
-              <span class="human-xp-meta" id="realm-xp-meta">同步中</span>
+              <span class="human-xp-meta" id="realm-xp-meta" data-i18n="syncing">Syncing</span>
             </div>
-            <button type="button" class="human-pulse-btn" id="sonar-pulse-btn" data-i18n-title="sonar_title" title="发射灵识扫频光波（快捷键 Space）巡检当前活跃部门与周天星环">
-              <i aria-hidden="true">✦</i><span data-i18n="sonar_btn">灵识扫频</span><kbd>Space</kbd>
+            <button type="button" class="human-pulse-btn" id="sonar-pulse-btn" data-i18n-title="sonar_title" title="Emit 3D sonar pulse (Space) across active decks and celestial rings">
+              <i aria-hidden="true">✦</i><span data-i18n="sonar_btn">Sonar</span><kbd>Space</kbd>
             </button>
-            <button type="button" class="human-tool-btn" id="cinema-director-btn" aria-pressed="false" data-i18n-title="cinema_title" title="导演自动巡航模式（快捷键 C）· 自动切换电影机位，任意鼠标/触控板操作立刻归还控制">
-              <i aria-hidden="true">◎</i><span data-i18n="cinema_btn">巡航</span>
+            <button type="button" class="human-tool-btn" id="cinema-director-btn" aria-pressed="false" data-i18n-title="cinema_title" title="Auto-Director camera cruise (C) · drag, scroll or click anywhere to take control">
+              <i aria-hidden="true">◎</i><span data-i18n="cinema_btn">Cruise</span>
             </button>
-            <button type="button" class="human-tool-btn" id="genesis-scrub-btn" aria-pressed="false" data-i18n-title="genesis_title" title="星系时间机器 · 拖动滑块回放从公理奇点到当前定理星海的演化史">
-              <i aria-hidden="true">⏱</i><span data-i18n="genesis_btn">演化</span>
+            <button type="button" class="human-tool-btn" id="genesis-scrub-btn" aria-pressed="false" data-i18n-title="genesis_title" title="DAG Time Machine · scrub through the evolution from Layer-0 axioms to frontier theorems">
+              <i aria-hidden="true">⏱</i><span data-i18n="genesis_btn">Genesis</span>
             </button>
-            <button type="button" class="human-tool-btn" id="replay-intro-btn" data-i18n-title="intro_title" title="重播 2.8 秒「天顶俯冲 + 蓝图扫描显影 + 真实 DAG 分层星爆」开屏">
-              <i aria-hidden="true">⟳</i><span data-i18n="intro_btn">开屏</span>
+            <button type="button" class="human-tool-btn" id="replay-intro-btn" data-i18n-title="intro_title" title="Replay opening sequence (Zenith dive + holographic scan + layered DAG genesis)">
+              <i aria-hidden="true">⟳</i><span data-i18n="intro_btn">Intro</span>
             </button>
-            <button type="button" class="human-sound-btn" id="human-sound-btn" aria-pressed="true" data-i18n-title="sound_title" title="开启或静音科幻晶体微音效">
+            <button type="button" class="human-sound-btn" id="human-sound-btn" aria-pressed="true" data-i18n-title="sound_title" title="Toggle subtle crystalline audio cues">
               <span id="human-sound-icon" aria-hidden="true">♪</span>
             </button>
           </div>
         </div>
 
-        <nyx-assistant id="nyx-assistant" appearance="console" layout="anchored" position="left" data-nyx-v="below" data-nyx-h="left" data-nyxid="https://nyx-assistant-sdk-chronoai.apps.nyxid.ai" data-verification-origin="https://nyxid.ai" data-storage="local" data-voice="true" data-instructions="Answer dashboard questions using the current page context and read_view for section details. For sky questions, read_view with section starfield returns an exampleDependency and exampleBundle from the atlas. Open a module or a domain bundle with show_scene using its returned target. If a filtered lookup is empty, check the unfiltered starfield overview before describing availability. Cite the displayed source when available." data-voice-name="Alexandra" data-voice-tour="true" data-voice-screenshot="true" data-voice-screenshot-after="show_scene" data-voice-model="gpt-realtime-2.1"
-          data-voice-instructions="Role: You are the observatory’s live docent. On connection, greet everyone warmly in English, introduce yourself by your configured name, then wait. The visitor can say “开始讲解” or “Start the tour” to begin. When asked to start, CALL _tour_playback with active true. Introduce the space station as a map of the research organization: its wireframe polyhedron represents the team that searches for proofs and counterexamples. Put this in your own words as you open the station. Default to English even when the interface or a start command is in Chinese. Switch languages when asked. During an active tour, keep guiding through quiet intervals. On a pause or stop request call _tour_playback with active false; when asked to resume, set active true again.
+        <nyx-assistant id="nyx-assistant" appearance="console" layout="anchored" position="left" data-nyx-v="below" data-nyx-h="left" data-nyxid="https://nyx-assistant-sdk-chronoai.apps.nyxid.ai" data-verification-origin="https://nyxid.ai" data-storage="local" data-voice="true" data-instructions="Answer dashboard questions using the current page context and read_view for section details. For sky questions, read_view with section starfield returns an exampleDependency and exampleBundle from the atlas. Open a module or a domain bundle with show_scene using its returned target. If a filtered lookup is empty, check the unfiltered starfield overview before describing availability. Cite the displayed source when available." data-voice-name="Alexandra" data-voice-tour="true" data-voice-screenshot="true" data-voice-screenshot-after="show_scene" data-voice-model="gpt-realtime-2.1" data-voice-instructions="Role: You are the observatory’s live docent. On connection, greet everyone warmly in English, introduce yourself by your configured name, then wait. The visitor can say “开始讲解” or “Start the tour” to begin. When asked to start, CALL _tour_playback with active true. Introduce the space station as a map of the research organization: its wireframe polyhedron represents the team that searches for proofs and counterexamples. Put this in your own words as you open the station. Default to English even when the interface or a start command is in Chinese. Switch languages when asked. During an active tour, keep guiding through quiet intervals. On a pause or stop request call _tour_playback with active false; when asked to resume, set active true again.
 
 Opening route: Begin in the 3D main view. Call _page_context for the mainView legend and show_scene with station as you introduce the space station. Stay on the station for the first explanation. Point to one model from the legend, name its department and connect its shape with that department’s actual responsibility. Speak that explanation before changing layers. When moving to the sky, tell visitors how to read it in the same spoken transition and call show_scene with starfield: each star represents one Lean module, which can contain several theorems. On your first sky stop, use the exampleDependency in the scene result or read_view with section starfield. Open its dependent, then its prerequisite. For another pair, use read_starfield with section modules and connected true in one named domain. Call read_star_module, then show_scene with that target as you introduce it. Use the actual theorem count and one available prerequisite or dependent to explain the arrow in everyday language. In the next turn, open one of its sampledPrerequisites or sampledDependents with a target. Name what each module contributes and which uses which. When revisiting the sky, vary the evidence: a domain bundle, a recent freeze, or a conjecture lantern and its recorded verdict. Distinguish each record’s source, the full release and its inspectable sample. Visual proximity and animated growth alone do not establish mathematical dependencies. Keep drawers for later unless the visitor requests one. Each successful show_scene can provide the current tab image. Use _page_screenshot when you need a fresh view. Look at the actual frame before describing appearance; use the legend for meaning. If sharing is off, continue with the page context. Never claim to see pixels that were unavailable.
 
@@ -159,40 +158,40 @@ A host digest may include an update with a concrete research headline or newly f
 
 Choreograph speech and navigation: Give a short spoken cue that draws attention to the evidence and immediately call show_scene with an available guideTargets entry. This is one response containing both the spoken cue and the tool call. As soon as the view is confirmed, point out the detail the visitor can see. Explain it in one or two sentences. If the tool fails, recover before referring to the view.
 
-Keep moving: A quiet continuation is still your turn as docent. Begin with a new observation, and make the next move yourself. Reserve invitations and questions for the opening greeting. A visitor who has been silent has supplied no agreement or answer. When you have explained both stars, choose a lantern or a domain bundle and open its view. Retire each example once you have explained it. Every spoken tour response is a preamble to an actual page tool call. After the first scene opens, explain one visible detail. While saying the transition sentence, CALL show_scene for the second view in that very response. On later stops, use read_view to revisit a record when necessary. A promise to move leaves the page still. Execute the call before ending that response. Compare the same record over time, and report a change only when its contents changed. Stay with the visitor’s topic and link your stops into a story. Reserve an audio-only ending for a visitor who interrupts or asks you to pause or finish." data-key-source="new">
-          <button slot="prompt" type="button" data-i18n="assistant_read">读取当前视图</button>
-          <button slot="prompt" type="button" data-i18n="assistant_journey">查看接力轨迹</button>
+Keep moving: A quiet continuation is still your turn as docent. Begin with a new observation, and make the next move yourself. Reserve invitations and questions for the opening greeting. A visitor who has been silent has supplied no agreement or answer. When you have explained both stars, choose a lantern or a domain bundle and open its view. Retire each example once you have explained it. Every spoken tour response is a preamble to an actual page tool call. After the first scene opens, explain one visible detail. While saying the transition sentence, CALL show_scene for the second view in that very response. On later stops, use read_view to revisit a record when necessary. A promise to move leaves the page still. Execute the call before ending that response. Compare the same record over time, and report a change only when its contents changed. Stay with the visitor’s topic and link your stops into a story. Reserve an audio-only ending for a visitor who interrupts or asks you to pause or finish." data-key-source="new" lang="en">
+          <button slot="prompt" type="button" data-i18n="assistant_read">Read current view</button>
+          <button slot="prompt" type="button" data-i18n="assistant_journey">Show the relay journey</button>
         </nyx-assistant>
 
         <!-- Floating Genesis Time-Scrub Dock (Hidden at rest; toggled via ⏱ 演化) -->
-        <div class="genesis-scrub-bar" id="genesis-scrub-bar" role="region" aria-label="星系演化时间机器" hidden>
-          <button type="button" class="gs-play-btn" id="genesis-play-btn" aria-pressed="false" data-i18n-title="genesis_play_title" title="播放或暂停演化回放">▶</button>
-          <input type="range" id="genesis-slider" class="gs-slider" min="0" max="100" step="0.5" value="100" aria-label="演化进度">
-          <span class="gs-meta" id="genesis-meta">DAG 演化 · 100%</span>
-          <button type="button" class="gs-close-btn" id="genesis-close-btn" aria-label="关闭演化时间轴">×</button>
+        <div class="genesis-scrub-bar" id="genesis-scrub-bar" role="region" aria-label="Galaxy evolution time machine" hidden data-i18n-aria="genesis_label">
+          <button type="button" class="gs-play-btn" id="genesis-play-btn" aria-pressed="false" data-i18n-title="genesis_play_title" title="Play or pause evolution playback">▶</button>
+          <input type="range" id="genesis-slider" class="gs-slider" min="0" max="100" step="0.5" value="100" aria-label="Evolution progress" data-i18n-aria="genesis_progress">
+          <span class="gs-meta" id="genesis-meta" data-i18n="genesis_initial">DAG Evolution · 100%</span>
+          <button type="button" class="gs-close-btn" id="genesis-close-btn" aria-label="Close evolution timeline" data-i18n-aria="genesis_close">×</button>
         </div>
 
         <!-- Subtle Opening Sequence Banner (Auto-fades once opening completes or user interacts) -->
         <div class="intro-cinema-pill" id="intro-cinema-pill" hidden aria-live="polite">
-          <span>OMEGA OBSERVATORY // 天顶入阵 · 蓝图显影 · 真实 DAG 分层创世</span>
-          <button type="button" id="intro-skip-btn" class="intro-skip-btn" data-i18n="intro_skip">跳过</button>
+          <span data-i18n="intro_initial">TRURETURING OBSERVATORY // ZENITH DIVE · BLUEPRINT SCAN · TRUTH DAG GENESIS</span>
+          <button type="button" id="intro-skip-btn" class="intro-skip-btn" data-i18n="intro_skip">Skip</button>
         </div>
 
         <!-- Zoomed 3D Holographic Interior Chamber Overlay -->
         <div id="department-lens" class="department-lens" hidden aria-live="polite">
           <div class="lens-topbar">
-            <button id="lens-back" type="button" class="lens-back" data-i18n="exit_lens">← 退出舱内 · 返回 3D 全院</button>
-            <div id="lens-switcher" class="lens-switcher" role="tablist" aria-label="切换部门全息舱"></div>
+            <button id="lens-back" type="button" class="lens-back" data-i18n="exit_lens">← Exit Deck · Back to 3D Institute</button>
+            <div id="lens-switcher" class="lens-switcher" role="tablist" aria-label="Switch department deck" data-i18n-aria="decks_label"></div>
           </div>
 
           <div class="lens-header-strip">
             <div class="lens-title-block">
               <div class="lens-title-line">
-                <span id="lens-exec-pill" class="execution-label">独立研究会话</span>
-                <h2 id="lens-title">数学攻坚</h2>
+                <span id="lens-exec-pill" class="execution-label" data-i18n="exec_sessions">Research Sessions</span>
+                <h2 id="lens-title" data-i18n="dept_research_label">Math Research</h2>
                 <span id="lens-freshness" class="lens-freshness"></span>
               </div>
-              <p id="lens-responsibility">正在加载部门 3D 全息舱…</p>
+              <p id="lens-responsibility" data-i18n="loading_deck">Loading department deck…</p>
             </div>
             <div id="lens-metrics" class="lens-metrics"></div>
           </div>
@@ -200,35 +199,35 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
           <div class="dept-zoom-stage" id="dept-zoom-stage">
             <div class="dept-zoom-canvas" id="dept-zoom-canvas">
               <svg id="lens-map-svg" viewBox="0 0 1200 580" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
-              <div id="lens-upstream" class="map-portal-col map-portal-left" aria-label="上游交棒部门"></div>
-              <div id="lens-agents" class="map-seat-layer" aria-label="并行工作通道"></div>
+              <div id="lens-upstream" class="map-portal-col map-portal-left" aria-label="Upstream departments" data-i18n-aria="upstream_label"></div>
+              <div id="lens-agents" class="map-seat-layer" aria-label="Parallel work channels" data-i18n-aria="channels_label"></div>
               <div id="lens-hub" class="map-hub-node" aria-hidden="true"></div>
-              <div id="lens-topics" class="map-topic-layer" aria-label="本部门流转的研究线索"></div>
-              <div id="lens-downstream" class="map-portal-col map-portal-right" aria-label="下游交棒部门"></div>
+              <div id="lens-topics" class="map-topic-layer" aria-label="Research threads in this department" data-i18n-aria="threads_label"></div>
+              <div id="lens-downstream" class="map-portal-col map-portal-right" aria-label="Downstream departments" data-i18n-aria="downstream_label"></div>
             </div>
             <div id="lens-extra-seats" class="lens-extra-seats" hidden></div>
           </div>
 
           <div class="lens-bottom-strip">
             <div class="lens-method">
-              <span class="lens-method-tag">I/O FLOW</span>
-              <strong id="lens-input">问题与公开认领</strong>
+              <span class="lens-method-tag" data-i18n="io_flow">I/O FLOW</span>
+              <strong id="lens-input" data-i18n="lens_initial_input">Problems and public claims</strong>
               <i aria-hidden="true">▸</i>
-              <strong id="lens-output">可检验的论证</strong>
+              <strong id="lens-output" data-i18n="lens_initial_output">Verifiable arguments</strong>
             </div>
             <div id="lens-spotlight" class="lens-spotlight">
-              <span>悬浮通道高亮能量光束 · 点击右侧线索追踪全院接力 · 点击门户跃迁至上下游</span>
+              <span data-i18n="lens_initial_hint">Hover to highlight a channel · Select a thread to follow its relay · Select a portal to visit an upstream or downstream deck</span>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Left High-Speed Sci-Fi Tactical Intel Wall (Synced to 3D Spoke Comet Flares!) -->
-      <aside class="scifi-log-wall" id="scifi-log-wall" aria-label="全院实时研究战报流">
+      <aside class="scifi-log-wall" id="scifi-log-wall" aria-label="Live research dispatch" data-i18n-aria="dispatch_label">
         <div class="log-wall-head">
           <div class="log-wall-title">
             <i class="log-live-led"></i>
-            <span data-i18n="log_wall_title">MATRIX // 全院战报</span>
+            <span data-i18n="log_wall_title">MATRIX // LIVE DISPATCH</span>
           </div>
           <div class="log-wall-meta">
             <span class="log-spectrum" id="log-spectrum" aria-hidden="true">
@@ -238,42 +237,42 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
           </div>
         </div>
         <div class="log-wall-sub">
-          <span id="log-rate-badge">HIGH-DENSITY INTEL · 轮播</span>
-          <div class="log-mode-switch" role="group" aria-label="战报显示方式">
-            <button type="button" data-log-mode="latest" aria-pressed="false" data-i18n="log_mode_latest" data-i18n-title="log_mode_latest_title" title="按时间列出真实的最新事件，有新事件才追加">最新</button>
-            <button type="button" data-log-mode="cycle" aria-pressed="true" data-i18n="log_mode_cycle" data-i18n-title="log_mode_cycle_title" title="循环滚动播放全院动态">轮播</button>
+          <span id="log-rate-badge" data-i18n="dispatch_initial">HIGH-DENSITY INTEL · CYCLE</span>
+          <div class="log-mode-switch" role="group" aria-label="Dispatch display mode" data-i18n-aria="dispatch_modes">
+            <button type="button" data-log-mode="latest" aria-pressed="false" data-i18n="log_mode_latest" data-i18n-title="log_mode_latest_title" title="Chronological stream of real observed events">Live</button>
+            <button type="button" data-log-mode="cycle" aria-pressed="true" data-i18n="log_mode_cycle" data-i18n-title="log_mode_cycle_title" title="Continuous cycling dispatch across all departments">Cycle</button>
           </div>
         </div>
-        <div class="log-ops-strip" id="log-ops-strip" aria-label="全院实时核心指标">
-          <div class="log-ops-cell"><span data-i18n="log_ops_dag">DAG 节点</span><strong id="log-ops-dag">—</strong></div>
-          <div class="log-ops-cell"><span data-i18n="log_ops_growth">近期增长</span><strong id="log-ops-growth" class="is-ok">—</strong></div>
-          <div class="log-ops-cell"><span data-i18n="log_ops_ci">CI 引擎</span><strong id="log-ops-ci">—</strong></div>
+        <div class="log-ops-strip" id="log-ops-strip" aria-label="Live research metrics" data-i18n-aria="metrics_label">
+          <div class="log-ops-cell"><span data-i18n="log_ops_dag">DAG Nodes</span><strong id="log-ops-dag">—</strong></div>
+          <div class="log-ops-cell"><span data-i18n="log_ops_growth">Recent</span><strong id="log-ops-growth" class="is-ok">—</strong></div>
+          <div class="log-ops-cell"><span data-i18n="log_ops_ci">CI Engines</span><strong id="log-ops-ci">—</strong></div>
         </div>
         <div class="scifi-log-stream" id="scifi-log-stream" aria-live="off"></div>
-        <button type="button" class="log-jump-latest" id="log-jump-latest" data-i18n="log_jump_latest" hidden>↓ 回到最新</button>
+        <button type="button" class="log-jump-latest" id="log-jump-latest" data-i18n="log_jump_latest" hidden>↓ Jump to Latest</button>
       </aside>
 
       <!-- Floating Translucent Right FUI Telemetry Readout (No Heavy Box Wall!) -->
       <aside class="department-panel" id="department-panel" aria-labelledby="department-title">
         <div class="panel-top-band">
           <div class="department-top">
-            <span id="department-mode" class="execution-label">独立会话</span>
-            <span class="small-label" id="department-state">正在连接</span>
+            <span id="department-mode" class="execution-label" data-i18n="exec_sessions">Research Sessions</span>
+            <span class="small-label" id="department-state" data-i18n="connecting">Connecting</span>
           </div>
           <div class="department-title-row">
-            <h1 id="department-title">数学攻坚</h1>
-            <button type="button" id="open-lens-button" class="open-lens-btn" data-i18n="open_lens">飞入舱内 ⤢</button>
+            <h1 id="department-title" data-i18n="dept_research_label">Math Research</h1>
+            <button type="button" id="open-lens-button" class="open-lens-btn" data-i18n="open_lens">Enter Deck ⤢</button>
           </div>
-          <p id="department-responsibility">从问题出发，把新的思路推向可以共同检查的论证。</p>
+          <p id="department-responsibility" data-i18n="department_initial_resp">Turn open questions and new ideas into arguments that others can check.</p>
           <div class="department-people visually-hidden" id="department-people"></div>
         </div>
 
         <div class="panel-scroll-body">
           <div class="panel-heading">
-            <h4 id="department-work-title" data-i18n="panel_realtime">实时推进</h4>
+            <h4 id="department-work-title" data-i18n="panel_realtime">Active Work</h4>
             <span id="department-work-count"></span>
           </div>
-          <div id="department-work" class="department-work"><p class="loading" data-i18n="panel_waiting">等待全息信号…</p></div>
+          <div id="department-work" class="department-work"><p class="loading" data-i18n="panel_waiting">Awaiting telemetry signal…</p></div>
 
           <div id="department-connections" class="department-connections"></div>
 
@@ -288,21 +287,21 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
       <div id="journey-panel" class="journey-panel" hidden>
         <div class="journey-heading">
           <div>
-            <p class="eyebrow">RELAY TRAJECTORY // STEP BY STEP</p>
-            <h3 id="journey-title" data-i18n="journey_title_default">选择一个正在推进的问题</h3>
-            <p id="journey-description" data-i18n="journey_desc_default">沿着公开讨论与研究引用，追踪一条线索如何跨部门接力生长。</p>
+            <p class="eyebrow" data-i18n="journey_eyebrow">RELAY TRAJECTORY // STEP BY STEP</p>
+            <h3 id="journey-title" data-i18n="journey_title_default">Select an active mathematical thread</h3>
+            <p id="journey-description" data-i18n="journey_desc_default">Follow public discussions and citations as a proof relays across departments.</p>
           </div>
-          <button type="button" id="journey-back" class="lens-back" data-i18n="journey_back">← 返回 3D 全院</button>
+          <button type="button" id="journey-back" class="lens-back" data-i18n="journey_back">← Back to 3D Institute</button>
         </div>
         <div id="journey-stages" class="journey-stages"></div>
         <div class="journey-detail">
           <div class="journey-roster-box">
-            <h4 data-i18n="journey_links_head">关联入口</h4>
+            <h4 data-i18n="journey_links_head">Connected Entry Points</h4>
             <div id="journey-people" class="journey-people visually-hidden"></div>
             <div id="journey-links" class="journey-links"></div>
           </div>
           <div>
-            <h4 data-i18n="journey_events_head">接力轨迹与公开进展</h4>
+            <h4 data-i18n="journey_events_head">Relay Trajectory &amp; Public Progress</h4>
             <div id="journey-events" class="journey-events"></div>
           </div>
         </div>
@@ -312,115 +311,115 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
     <!-- Bottom Floating FUI Command Rail (5-Stage Relay + Live Signal + Slide-Up Telemetry Drawer) -->
     <div class="fui-bottom-shell">
       <div class="fui-bottom-rail">
-        <div class="method-strip" aria-label="24/7 研究接力链">
+        <div class="method-strip" aria-label="24/7 research relay" data-i18n-aria="method_label">
           <div class="method-steps">
             <button type="button" data-method-department="direction">
               <span class="step-num">01</span>
-              <strong data-i18n="rail_01">人的方向</strong>
-              <span class="step-badge" data-step-badge="direction" data-i18n="rail_01_badge">指引</span>
+              <strong data-i18n="rail_01">Direction</strong>
+              <span class="step-badge" data-step-badge="direction" data-i18n="rail_01_badge">Guide</span>
             </button>
             <i class="step-arrow" aria-hidden="true">▸</i>
             <button type="button" data-method-department="research">
               <span class="step-num">02</span>
-              <strong data-i18n="rail_02">解决猜想</strong>
+              <strong data-i18n="rail_02">Proofs</strong>
               <span class="step-badge" data-step-badge="research">—</span>
             </button>
             <i class="step-arrow" aria-hidden="true">⇄</i>
             <button type="button" data-method-department="verification">
-              <span class="step-num">BRIDGE</span>
-              <strong data-i18n="rail_bridge">形式化</strong>
+              <span class="step-num" data-i18n="bridge">BRIDGE</span>
+              <strong data-i18n="rail_bridge">Lean</strong>
               <span class="step-badge" data-step-badge="verification">—</span>
             </button>
             <i class="step-arrow" aria-hidden="true">⇄</i>
             <button type="button" data-method-department="books">
               <span class="step-num">04</span>
-              <strong data-i18n="rail_04">书籍推进</strong>
+              <strong data-i18n="rail_04">Books</strong>
               <span class="step-badge" data-step-badge="books">—</span>
             </button>
             <i class="step-arrow" aria-hidden="true">⇄</i>
             <button type="button" data-method-department="publication">
               <span class="step-num">05</span>
-              <strong data-i18n="rail_05">论文·合作</strong>
+              <strong data-i18n="rail_05">Papers</strong>
               <span class="step-badge" data-step-badge="publication">—</span>
             </button>
             <span class="branch-sep" aria-hidden="true"></span>
-            <button type="button" class="branch-pill is-review" data-branch-department="review" data-i18n-title="rail_review_title" title="按需红队独立支路：接入猜想、书稿、形式化与论文的对抗评审">
+            <button type="button" class="branch-pill is-review" data-branch-department="review" data-i18n-title="rail_review_title" title="On-demand red-team review branch serving conjectures, books, verification &amp; papers">
               <span class="branch-glyph" aria-hidden="true">↳</span>
-              <strong data-i18n="rail_review">独立评审</strong>
+              <strong data-i18n="rail_review">Review</strong>
             </button>
-            <button type="button" class="branch-pill is-studio" data-branch-department="studio" data-i18n-title="rail_studio_title" title="按需工具基建支路：支撑全院编译工具、书稿渲染与前端表达">
+            <button type="button" class="branch-pill is-studio" data-branch-department="studio" data-i18n-title="rail_studio_title" title="On-demand tooling &amp; presentation branch powering build pipelines, books &amp; observatory UI">
               <span class="branch-glyph" aria-hidden="true">↳</span>
-              <strong data-i18n="rail_studio">工具表达</strong>
+              <strong data-i18n="rail_studio">Studio</strong>
             </button>
           </div>
         </div>
 
         <div class="ticker-pill" id="live-ticker" aria-live="polite">
-          <span class="ticker-badge">LIVE</span>
+          <span class="ticker-badge" data-i18n="live">LIVE</span>
           <button type="button" class="ticker-message" id="ticker-action">
-            <span id="ticker-text">正在接入 trureturing 公开协作与 Lean CI 观测流…</span>
+            <span id="ticker-text" data-i18n="connecting_ticker">Connecting to trureturing collaboration and Lean CI…</span>
           </button>
           <span class="ticker-meta" id="ticker-time"></span>
         </div>
 
-        <div class="dock-triggers" role="tablist" aria-label="展开遥测抽屉">
-          <button type="button" role="tab" data-dock-tab="live-ops" aria-selected="false" data-i18n="tab_live_ops">检验灯阵</button>
-          <button type="button" role="tab" data-dock-tab="questions" aria-selected="false" data-i18n="tab_questions">在研课题</button>
-          <button type="button" role="tab" data-dock-tab="conjectures" aria-selected="false" class="dock-tab-conjectures"><span data-i18n="tab_conjectures">猜想档案</span><span class="dock-tab-count" id="conjectures-tab-count"></span></button>
-          <button type="button" role="tab" data-dock-tab="publications" aria-selected="false" data-i18n="tab_publications">书稿论文</button>
-          <button type="button" role="tab" data-dock-tab="ecosystem" aria-selected="false" data-i18n="tab_ecosystem">开源底座</button>
+        <div class="dock-triggers" role="tablist" aria-label="Open telemetry drawer" data-i18n-aria="drawer_tabs">
+          <button type="button" role="tab" data-dock-tab="live-ops" aria-selected="false" data-i18n="tab_live_ops">CI</button>
+          <button type="button" role="tab" data-dock-tab="questions" aria-selected="false" data-i18n="tab_questions">Problems</button>
+          <button type="button" role="tab" data-dock-tab="conjectures" aria-selected="false" class="dock-tab-conjectures"><span data-i18n="tab_conjectures">Archive</span><span class="dock-tab-count" id="conjectures-tab-count"></span></button>
+          <button type="button" role="tab" data-dock-tab="publications" aria-selected="false" data-i18n="tab_publications">Papers</button>
+          <button type="button" role="tab" data-dock-tab="ecosystem" aria-selected="false" data-i18n="tab_ecosystem">Stack</button>
         </div>
       </div>
 
       <!-- Slide-Up Translucent FUI Telemetry Drawer (Hidden at rest so 3D world owns 100% of screen!) -->
-      <section class="telemetry-dock" id="telemetry-dock" aria-label="实时遥测与档案抽屉">
+      <section class="telemetry-dock" id="telemetry-dock" aria-label="Live telemetry and archives" data-i18n-aria="drawer_label">
         <div class="dock-drawer-head">
-          <span class="dock-drawer-title" id="dock-drawer-title">TELEMETRY // 检验与接力</span>
+          <span class="dock-drawer-title" id="dock-drawer-title" data-i18n="drawer_initial">TELEMETRY // CHECKS &amp; RELAYS</span>
           <span id="institute-scope" class="dock-scope"></span>
-          <button type="button" class="dock-close-btn" id="dock-close-btn" aria-label="收起抽屉" data-i18n="dock_close">✕ 收起</button>
+          <button type="button" class="dock-close-btn" id="dock-close-btn" aria-label="Close drawer" data-i18n="dock_close" data-i18n-aria="drawer_close">✕ Close</button>
         </div>
 
         <div id="live-ops" class="dock-panel is-active" data-dock-panel="live-ops">
           <div class="drawer-recent-row">
-            <span class="signal-chip-tag">RECENT · <small id="activity-note">实时信号</small></span>
-            <div id="activity-strip" class="activity-strip" aria-label="近期研究信号"></div>
+            <span class="signal-chip-tag"><span data-i18n="recent">RECENT ·</span> <small id="activity-note" data-i18n="activity_initial">Live research signals</small></span>
+            <div id="activity-strip" class="activity-strip" aria-label="Recent research signals" data-i18n-aria="activity_label"></div>
           </div>
 
           <div class="ops-grid">
             <div class="ops-panel ops-checker-col">
               <div class="ops-card-head">
-                <h3 data-i18n="ops_checker_title">Lean CI 检验灯阵</h3>
+                <h3 data-i18n="ops_checker_title">Lean CI Verification Array</h3>
                 <span id="checker-summary" class="mono-meta">GitHub Actions</span>
               </div>
-              <div id="checker-lights" class="checker-lights" aria-label="近期自动检验结果灯阵"></div>
+              <div id="checker-lights" class="checker-lights" aria-label="Recent automated check results" data-i18n-aria="checker_label"></div>
               <div id="checker-runs" class="checker-runs">
-                <p class="loading">正在读取检验队列…</p>
+                <p class="loading" data-i18n="loading_checks">Loading check queue…</p>
               </div>
             </div>
 
             <div class="ops-panel ops-relay-col">
               <div class="ops-card-head">
-                <h3 data-i18n="ops_relay_title">跨部门接力热力</h3>
-                <span id="relay-summary" class="mono-meta">部门间流转</span>
+                <h3 data-i18n="ops_relay_title">Cross-Department Relay Heat</h3>
+                <span id="relay-summary" class="mono-meta" data-i18n="relay_initial">Cross-deck flow</span>
               </div>
               <div id="relay-bridges" class="relay-bridges">
-                <p class="loading">正在统计跨部门接力…</p>
+                <p class="loading" data-i18n="loading_relays">Loading department relays…</p>
               </div>
             </div>
 
             <div class="ops-panel ops-feed-col">
               <div class="ops-card-head">
-                <h3 data-i18n="ops_feed_title">协作信号流</h3>
-                <div class="feed-filters" role="group" aria-label="信号筛选">
-                  <button type="button" data-feed-filter="all" aria-pressed="true" data-i18n="filter_all">全部</button>
-                  <button type="button" data-feed-filter="discussion" aria-pressed="false" data-i18n="filter_discussion">讨论</button>
-                  <button type="button" data-feed-filter="work" aria-pressed="false" data-i18n="filter_work">课题</button>
-                  <button type="button" data-feed-filter="automation" aria-pressed="false" data-i18n="filter_automation">检验</button>
+                <h3 data-i18n="ops_feed_title">Live Collaboration Stream</h3>
+                <div class="feed-filters" role="group" aria-label="Signal filters" data-i18n-aria="feed_filters">
+                  <button type="button" data-feed-filter="all" aria-pressed="true" data-i18n="filter_all">All</button>
+                  <button type="button" data-feed-filter="discussion" aria-pressed="false" data-i18n="filter_discussion">Discuss</button>
+                  <button type="button" data-feed-filter="work" aria-pressed="false" data-i18n="filter_work">Tasks</button>
+                  <button type="button" data-feed-filter="automation" aria-pressed="false" data-i18n="filter_automation">CI Runs</button>
                 </div>
-                <span id="live-feed-meta" class="mono-meta">同步中…</span>
+                <span id="live-feed-meta" class="mono-meta" data-i18n="syncing_ellipsis">Syncing…</span>
               </div>
               <div id="live-feed" class="live-feed">
-                <p class="loading">正在同步协作信号…</p>
+                <p class="loading" data-i18n="loading_feed">Syncing collaboration signals…</p>
               </div>
             </div>
           </div>
@@ -428,43 +427,43 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
 
         <div id="questions" class="dock-panel" data-dock-panel="questions">
           <div class="dock-subbar">
-            <div class="topic-filters" role="group" aria-label="研究方向">
-              <button type="button" data-filter="all" aria-pressed="true" data-i18n="q_all">全部课题</button>
-              <button type="button" data-filter="research" aria-pressed="false" data-i18n="q_research">数学研究</button>
-              <button type="button" data-filter="books" aria-pressed="false" data-i18n="q_books">理论书写</button>
+            <div class="topic-filters" role="group" aria-label="Research areas" data-i18n-aria="research_filters">
+              <button type="button" data-filter="all" aria-pressed="true" data-i18n="q_all">All Threads</button>
+              <button type="button" data-filter="research" aria-pressed="false" data-i18n="q_research">Math Research</button>
+              <button type="button" data-filter="books" aria-pressed="false" data-i18n="q_books">Monographs</button>
             </div>
-            <button id="more-questions" type="button" class="more-button" data-i18n="q_more" hidden>展开更多 ↓</button>
+            <button id="more-questions" type="button" class="more-button" data-i18n="q_more" hidden>Load More ↓</button>
           </div>
-          <div id="question-cards" class="question-cards"><p class="loading">正在同步在研课题…</p></div>
+          <div id="question-cards" class="question-cards"><p class="loading" data-i18n="loading_questions">Syncing research problems…</p></div>
         </div>
 
         <div id="conjectures" class="dock-panel" data-dock-panel="conjectures">
           <div class="dock-subbar conjecture-subbar">
-            <div class="topic-filters" role="group" aria-label="猜想结论筛选">
-              <button type="button" data-verdict-filter="all" aria-pressed="true" data-i18n="c_all">全部结论</button>
-              <button type="button" data-verdict-filter="proved" aria-pressed="false" data-i18n="c_proved">✓ 已证明</button>
-              <button type="button" data-verdict-filter="refuted" aria-pressed="false" data-i18n="c_refuted">✕ 反驳 / 障碍</button>
+            <div class="topic-filters" role="group" aria-label="Conjecture verdict filters" data-i18n-aria="verdict_filters">
+              <button type="button" data-verdict-filter="all" aria-pressed="true" data-i18n="c_all">All Verdicts</button>
+              <button type="button" data-verdict-filter="proved" aria-pressed="false" data-i18n="c_proved">✓ Proved</button>
+              <button type="button" data-verdict-filter="refuted" aria-pressed="false" data-i18n="c_refuted">✕ Refuted / Obstruction</button>
             </div>
-            <div class="conjecture-summary" id="conjecture-summary">正在汇总已归档与实时合入的证明与反驳记录…</div>
+            <div class="conjecture-summary" id="conjecture-summary" data-i18n="loading_verdicts">Loading archived and newly merged proofs and refutations…</div>
           </div>
-          <div id="conjecture-cards" class="conjecture-cards"><p class="loading">正在加载猜想解决与反驳档案…</p></div>
+          <div id="conjecture-cards" class="conjecture-cards"><p class="loading" data-i18n="loading_conjectures">Loading conjecture archive…</p></div>
         </div>
 
         <div id="publications" class="dock-panel" data-dock-panel="publications">
           <div class="pub-compact-grid">
             <div class="pub-books-panel">
               <div class="ops-card-head">
-                <h3 data-i18n="pub_books">双语书稿进展</h3>
-                <a class="text-link" href="https://books.trureturing.org/" target="_blank" rel="noopener noreferrer" data-i18n="pub_books_link">书库 ↗</a>
+                <h3 data-i18n="pub_books">Bilingual Monographs</h3>
+                <a class="text-link" href="https://books.trureturing.org/" target="_blank" rel="noopener noreferrer" data-i18n="pub_books_link">Library ↗</a>
               </div>
               <div id="book-updates" class="book-updates"></div>
             </div>
             <div class="pub-papers-panel">
               <div class="ops-card-head">
-                <h3 data-i18n="pub_papers">已公开论文</h3>
-                <a class="text-link" href="https://www.trureturing.org/research" target="_blank" rel="noopener noreferrer" data-i18n="pub_papers_link">全部研究 ↗</a>
+                <h3 data-i18n="pub_papers">Public Preprints &amp; Papers</h3>
+                <a class="text-link" href="https://www.trureturing.org/research" target="_blank" rel="noopener noreferrer" data-i18n="pub_papers_link">All Research ↗</a>
               </div>
-              <div id="paper-cards" class="paper-cards"><p class="loading">正在整理公开论文…</p></div>
+              <div id="paper-cards" class="paper-cards"><p class="loading" data-i18n="loading_papers">Loading public papers…</p></div>
             </div>
           </div>
         </div>
@@ -473,20 +472,20 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
           <div class="ecosystem-layout">
             <div class="ecosystem-repos">
               <div class="ops-card-head">
-                <h3 data-i18n="eco_repos">公开研究仓库</h3>
+                <h3 data-i18n="eco_repos">Public Research Repositories</h3>
                 <span id="repo-matrix-count" class="mono-meta"></span>
               </div>
               <div id="repo-matrix" class="repo-matrix">
-                <p class="loading">正在索引公开研究仓库…</p>
+                <p class="loading" data-i18n="loading_repos">Indexing public research repositories…</p>
               </div>
             </div>
             <aside class="template-card">
-              <p class="eyebrow">OPEN-SOURCE RUST FOUNDATION</p>
-              <h3 data-i18n="eco_tpl_title">复用到任意「人 + AI」GitHub 组织</h3>
-              <p data-i18n="eco_tpl_desc">独立 Rust 观测引擎自动拉取 Issue / PR / Actions，零改造映射为 3D 全息蜂巢大屏。</p>
+              <p class="eyebrow" data-i18n="rust_foundation">OPEN-SOURCE RUST FOUNDATION</p>
+              <h3 data-i18n="eco_tpl_title">Deploy for Any Human + AI GitHub Org</h3>
+              <p data-i18n="eco_tpl_desc">Standalone Rust observer ingests Issues, PRs &amp; Actions into a real-time 3D observatory.</p>
               <div class="template-actions">
-                <a class="solid-link" href="https://github.com/the-omega-institute/trureturing-live-template" target="_blank" rel="noopener noreferrer" data-i18n="eco_tpl_btn">Rust 开源模板 ↗</a>
-                <a class="text-link" href="https://www.trureturing.org/atlas" target="_blank" rel="noopener noreferrer" data-i18n="eco_atlas_btn">知识地图 ↗</a>
+                <a class="solid-link" href="https://github.com/the-omega-institute/trureturing-live-template" target="_blank" rel="noopener noreferrer" data-i18n="eco_tpl_btn">Rust Template ↗</a>
+                <a class="text-link" href="https://www.trureturing.org/atlas" target="_blank" rel="noopener noreferrer" data-i18n="eco_atlas_btn">Knowledge Atlas ↗</a>
               </div>
             </aside>
           </div>
@@ -496,6 +495,6 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
   </div>
 
   <div id="live-announcement" class="visually-hidden" role="status" aria-live="polite"></div>
-  <noscript><p class="noscript-note">请启用 JavaScript 查看 3D 全息指挥大屏。</p></noscript>
+  <noscript><p class="noscript-note" data-i18n="enable_js">Please enable JavaScript to view the 3D research observatory.</p></noscript>
 </body>
 </html>

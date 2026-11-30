@@ -8,9 +8,80 @@
 
   const STORAGE_KEY = 'trureturing-lang-v1';
   const SUPPORTED = ['zh', 'en'];
+  const DEFAULT_LANG = 'en';
 
   const DICTS = {
     zh: {
+      dept_research_label: '数学攻坚',
+      page_description: "trureturing live：24/7 AI 数学研究院 3D 实时观测站，追踪数学研究、Lean 形式验证与跨部门研究接力。",
+      layers_label: "空间图层",
+      looks_label: "空间渲染风格",
+      language_label: "语言",
+      views_label: "现场视图",
+      fullscreen_label: "进入全屏",
+      theme_label: "切换星穹 / 曜白",
+      browser_label: "内置浏览器",
+      browser_back: "后退",
+      browser_forward: "前进",
+      browser_reload: "刷新",
+      close: "关闭",
+      browser_page: "内置浏览器网页",
+      browser_content: "内置浏览器内容",
+      board_label: "3D 全息研究院架构大屏；拖拽旋转视角，滚轮推进，悬浮预览部门，点击飞入部门全息舱",
+      loading_scene: "正在初始化 3D 全息建筑群…",
+      board_clock: "矩阵架构 // 全天候研究网络",
+      controls_label: "全院自动境界与观测控制台",
+      realm_initial_stage: "境·IV",
+      realm_initial_name: "化神",
+      syncing: "同步中",
+      genesis_label: "星系演化时间机器",
+      genesis_progress: "演化进度",
+      genesis_initial: "DAG 演化 · 100%",
+      genesis_close: "关闭演化时间轴",
+      intro_initial: "TRURETURING 观测站 // 天顶入阵 · 蓝图显影 · 真值图谱创世",
+      decks_label: "切换部门全息舱",
+      loading_deck: "正在加载部门 3D 全息舱…",
+      upstream_label: "上游交棒部门",
+      channels_label: "并行工作通道",
+      threads_label: "本部门流转的研究线索",
+      downstream_label: "下游交棒部门",
+      io_flow: "输入与产出",
+      lens_initial_input: "问题与公开认领",
+      lens_initial_output: "可检验的论证",
+      lens_initial_hint: "悬浮通道高亮能量光束 · 点击右侧线索追踪全院接力 · 点击门户跃迁至上下游",
+      dispatch_label: "全院实时研究战报流",
+      dispatch_initial: "高密度研究动态 · 轮播",
+      dispatch_modes: "战报显示方式",
+      metrics_label: "全院实时核心指标",
+      department_initial_resp: "从问题出发，把新的思路推向可以共同检查的论证。",
+      journey_eyebrow: "接力轨迹 // 逐步追踪",
+      method_label: "24/7 研究接力链",
+      bridge: "桥梁",
+      live: "实时",
+      connecting_ticker: "正在接入 trureturing 公开协作与 Lean CI 观测流…",
+      drawer_tabs: "展开遥测抽屉",
+      drawer_label: "实时遥测与档案抽屉",
+      drawer_initial: "遥测 // 检验与接力",
+      drawer_close: "收起抽屉",
+      recent: "近期 ·",
+      activity_label: "近期研究信号",
+      activity_initial: "实时信号",
+      checker_label: "近期自动检验结果灯阵",
+      loading_checks: "正在读取检验队列…",
+      relay_initial: "部门间流转",
+      loading_relays: "正在统计跨部门接力…",
+      feed_filters: "信号筛选",
+      syncing_ellipsis: "同步中…",
+      loading_feed: "正在同步协作信号…",
+      research_filters: "研究方向",
+      loading_questions: "正在同步在研课题…",
+      verdict_filters: "猜想结论筛选",
+      loading_verdicts: "正在汇总已归档与实时合入的证明与反驳记录…",
+      loading_conjectures: "正在加载猜想解决与反驳档案…",
+      loading_papers: "正在整理公开论文…",
+      loading_repos: "正在索引公开研究仓库…",
+      rust_foundation: "开源 Rust 基础引擎",
+      enable_js: "请启用 JavaScript 查看 3D 研究观测站。",
       assistant_read: '读取当前视图',
       assistant_journey: '查看接力轨迹',
       page_title: 'TRURETURING // LIVE · 3D 矩阵架构指挥大屏',
@@ -56,10 +127,10 @@
       sound_title: '开启或静音科幻晶体微音效',
       genesis_play_title: '播放或暂停演化回放',
       intro_skip: '跳过',
-      intro_step1: 'OMEGA OBSERVATORY // ① 周天星海 · 真值 DAG 创世绽放',
-      intro_step2: 'OMEGA OBSERVATORY // ② 全息蓝图扫描 · 轨道空间站实体化',
-      intro_step3: 'OMEGA OBSERVATORY // ③ 实时自动化观测 · 准备就绪',
-      log_wall_title: 'MATRIX // 全院战报',
+      intro_step1: 'TRURETURING 观测站 // ① 周天星海 · 真值 DAG 创世绽放',
+      intro_step2: 'TRURETURING 观测站 // ② 全息蓝图扫描 · 轨道空间站实体化',
+      intro_step3: 'TRURETURING 观测站 // ③ 实时自动化观测 · 准备就绪',
+      log_wall_title: '研究动态 // 全院战报',
       log_mode_latest: '最新',
       log_mode_latest_title: '按时间列出真实的最新事件，有新事件才追加',
       log_mode_cycle: '轮播',
@@ -123,10 +194,10 @@
       hint_galaxy: '浩瀚星空真值 DAG 穹顶 · 点击任意星系飞入节点网络 · Shift+划动拨弦',
       hint_station: '24/7 活态轨道空间站 · 实时循环产线与滑轨支路 · 点击部门飞入舱内',
       hint_cinema: '◎ 导演自动巡航中 · 拖拽、滚轮或点击任意处立即归还控制权',
-      hud_sec1: 'SEC.01 // 理论生产翼（猜想 · 书稿）',
-      hud_sec2: 'SEC.02 // 论文 · Mathesis · {n} 合作学者',
-      hud_branch_a: 'BRANCH A // 独立评审滑轨',
-      hud_branch_b: 'BRANCH B // 工具表达滑轨',
+      hud_sec1: '一区 // 理论生产翼（猜想 · 书稿）',
+      hud_sec2: '二区 // 论文 · Mathesis · {n} 合作学者',
+      hud_branch_a: '支路 A // 独立评审滑轨',
+      hud_branch_b: '支路 B // 工具表达滑轨',
       hud_mathesis: 'Mathesis ⇄ {n} 合作学者',
       hud_left_bridge: '理论生产 ⇄ Lean 核枢',
       hud_right_bridge: 'Lean 核枢 ⇄ 自动论文',
@@ -135,8 +206,8 @@
       hud_stu_tap: '工具支路接入 → {dept}',
       hud_station_left_live: '⚡ 猜想·书稿 ⇄ Lean 核枢 · {run} 项实时核验',
       hud_station_right_live: '✦ 自动论文工厂 ⇄ Mathesis · 持续产出',
-      hud_station_loop_tag: '24/7 ACTIVE LOOP // 猜想 → 形式化 → 书稿论文 → {n} 学者回流',
-      hud_dag_banner: 'TRUTH DAG COSMOS // L0 公理底座 → L18 前沿定理 · {n} 冻结节点',
+      hud_station_loop_tag: '全天候研究闭环 // 猜想 → 形式化 → 书稿论文 → {n} 学者回流',
+      hud_dag_banner: '真值图谱星空 // L0 公理底座 → L18 前沿定理 · {n} 冻结节点',
       lantern_proved: '✓ 已证明',
       lantern_refuted: '✕ 反驳',
       lantern_click: '点击读证明',
@@ -177,6 +248,76 @@
     },
 
     en: {
+      dept_research_label: 'Math Research',
+      page_description: "trureturing live: a 24/7 3D observatory for mathematical research, Lean formal verification, and cross-department research relays.",
+      layers_label: "Spatial layers",
+      looks_label: "Rendering style",
+      language_label: "Language",
+      views_label: "Live views",
+      fullscreen_label: "Enter fullscreen",
+      theme_label: "Switch Holo / Light",
+      browser_label: "Embedded browser",
+      browser_back: "Go back",
+      browser_forward: "Go forward",
+      browser_reload: "Reload",
+      close: "Close",
+      browser_page: "Embedded web page",
+      browser_content: "Embedded content",
+      board_label: "3D research observatory. Drag to orbit, scroll to zoom, hover to preview a department, and click to enter its deck.",
+      loading_scene: "Initializing the 3D observatory…",
+      board_clock: "MATRIX CONSTRUCT // 24·7 RESEARCH GRID",
+      controls_label: "Research progress and observatory controls",
+      realm_initial_stage: "TIER IV",
+      realm_initial_name: "Ascension",
+      syncing: "Syncing",
+      genesis_label: "Galaxy evolution time machine",
+      genesis_progress: "Evolution progress",
+      genesis_initial: "DAG Evolution · 100%",
+      genesis_close: "Close evolution timeline",
+      intro_initial: "TRURETURING OBSERVATORY // ZENITH DIVE · BLUEPRINT SCAN · TRUTH DAG GENESIS",
+      decks_label: "Switch department deck",
+      loading_deck: "Loading department deck…",
+      upstream_label: "Upstream departments",
+      channels_label: "Parallel work channels",
+      threads_label: "Research threads in this department",
+      downstream_label: "Downstream departments",
+      io_flow: "I/O FLOW",
+      lens_initial_input: "Problems and public claims",
+      lens_initial_output: "Verifiable arguments",
+      lens_initial_hint: "Hover to highlight a channel · Select a thread to follow its relay · Select a portal to visit an upstream or downstream deck",
+      dispatch_label: "Live research dispatch",
+      dispatch_initial: "HIGH-DENSITY INTEL · CYCLE",
+      dispatch_modes: "Dispatch display mode",
+      metrics_label: "Live research metrics",
+      department_initial_resp: "Turn open questions and new ideas into arguments that others can check.",
+      journey_eyebrow: "RELAY TRAJECTORY // STEP BY STEP",
+      method_label: "24/7 research relay",
+      bridge: "BRIDGE",
+      live: "LIVE",
+      connecting_ticker: "Connecting to trureturing collaboration and Lean CI…",
+      drawer_tabs: "Open telemetry drawer",
+      drawer_label: "Live telemetry and archives",
+      drawer_initial: "TELEMETRY // CHECKS & RELAYS",
+      drawer_close: "Close drawer",
+      recent: "RECENT ·",
+      activity_label: "Recent research signals",
+      activity_initial: "Live research signals",
+      checker_label: "Recent automated check results",
+      loading_checks: "Loading check queue…",
+      relay_initial: "Cross-deck flow",
+      loading_relays: "Loading department relays…",
+      feed_filters: "Signal filters",
+      syncing_ellipsis: "Syncing…",
+      loading_feed: "Syncing collaboration signals…",
+      research_filters: "Research areas",
+      loading_questions: "Syncing research problems…",
+      verdict_filters: "Conjecture verdict filters",
+      loading_verdicts: "Loading archived and newly merged proofs and refutations…",
+      loading_conjectures: "Loading conjecture archive…",
+      loading_papers: "Loading public papers…",
+      loading_repos: "Indexing public research repositories…",
+      rust_foundation: "OPEN-SOURCE RUST FOUNDATION",
+      enable_js: "Please enable JavaScript to view the 3D research observatory.",
       assistant_read: 'Read current view',
       assistant_journey: 'Show the relay journey',
       page_title: 'TRURETURING // LIVE · 3D AI Math Observatory',
@@ -222,9 +363,9 @@
       sound_title: 'Toggle subtle crystalline audio cues',
       genesis_play_title: 'Play or pause evolution playback',
       intro_skip: 'Skip',
-      intro_step1: 'OMEGA OBSERVATORY // 01 CELESTIAL DOME · TRUTH DAG GENESIS',
-      intro_step2: 'OMEGA OBSERVATORY // 02 HOLOGRAPHIC SCAN · STATION MATERIALIZING',
-      intro_step3: 'OMEGA OBSERVATORY // 03 LIVE AUTOMATED TELEMETRY · ONLINE',
+      intro_step1: 'TRURETURING OBSERVATORY // 01 CELESTIAL DOME · TRUTH DAG GENESIS',
+      intro_step2: 'TRURETURING OBSERVATORY // 02 HOLOGRAPHIC SCAN · STATION MATERIALIZING',
+      intro_step3: 'TRURETURING OBSERVATORY // 03 LIVE AUTOMATED TELEMETRY · ONLINE',
       log_wall_title: 'MATRIX // LIVE DISPATCH',
       log_mode_latest: 'Live',
       log_mode_latest_title: 'Chronological stream of real observed events',
@@ -347,10 +488,12 @@
     try {
       const q = new URLSearchParams(window.location.search).get('lang');
       if (q && SUPPORTED.includes(q.toLowerCase())) return q.toLowerCase();
+    } catch {}
+    try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved && SUPPORTED.includes(saved)) return saved;
     } catch {}
-    return 'zh';
+    return DEFAULT_LANG;
   }
 
   let currentLang = detectInitialLang();
@@ -361,36 +504,34 @@
   }
 
   function t(key, vars = null, fallback = null) {
-    const d = DICTS[currentLang] || DICTS.zh;
-    const raw = d[key] ?? DICTS.zh[key] ?? fallback ?? key;
+    const d = DICTS[currentLang];
+    const raw = d[key] ?? fallback ?? key;
     return interpolate(raw, vars);
   }
 
   function deptLabel(id, fallback = '') {
-    const d = DICTS[currentLang] || DICTS.zh;
-    return d.depts?.[id]?.label || DICTS.zh.depts?.[id]?.label || fallback || id;
+    return DICTS[currentLang].depts?.[id]?.label || fallback || id;
   }
 
   function deptRole(id, vars = null, fallback = '') {
-    const d = DICTS[currentLang] || DICTS.zh;
-    const raw = d.depts?.[id]?.role || DICTS.zh.depts?.[id]?.role || fallback || '';
+    const raw = DICTS[currentLang].depts?.[id]?.role || fallback || '';
     return interpolate(raw, vars);
   }
 
   function deptResp(id, fallback = '') {
-    const d = DICTS[currentLang] || DICTS.zh;
+    const d = DICTS[currentLang];
     return d.depts?.[id]?.resp || fallback || '';
   }
 
   function galaxyName(cluster) {
     if (!cluster) return '';
-    const d = DICTS[currentLang] || DICTS.zh;
+    const d = DICTS[currentLang];
     if (currentLang === 'zh') return cluster.zh || d.galaxies?.[cluster.name] || cluster.name;
-    return d.galaxies?.[cluster.name] || cluster.name || cluster.zh || '';
+    return d.galaxies?.[cluster.name] || cluster.name || '';
   }
 
   function realmName(idx, fallback = '') {
-    const d = DICTS[currentLang] || DICTS.zh;
+    const d = DICTS[currentLang];
     // INSTITUTE_REALMS uses 1-based idx (1..6)
     const i = Number.isInteger(idx) ? Math.max(0, idx - 1) : 0;
     return d.realms?.[i] || fallback || '';
@@ -408,9 +549,14 @@
       const key = el.dataset.i18n;
       if (key) el.textContent = t(key);
     }
-    for (const el of doc.querySelectorAll('[data-i18n-title]')) {
-      const key = el.dataset.i18nTitle;
-      if (key) el.setAttribute('title', t(key));
+    for (const [dataAttr, attr] of [['data-i18n-title', 'title'], ['data-i18n-aria', 'aria-label'], ['data-i18n-content', 'content']]) {
+      for (const el of doc.querySelectorAll(`[${dataAttr}]`)) {
+        const key = el.getAttribute(dataAttr);
+        if (key) el.setAttribute(attr, t(key));
+      }
+    }
+    for (const assistant of doc.querySelectorAll('nyx-assistant')) {
+      assistant.lang = htmlLang;
     }
     for (const btn of doc.querySelectorAll('[data-lang-btn]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.langBtn === currentLang));
@@ -418,15 +564,22 @@
   }
 
   function setLang(code) {
-    const next = SUPPORTED.includes(code) ? code : 'zh';
+    const next = SUPPORTED.includes(code) ? code : DEFAULT_LANG;
     currentLang = next;
     try { localStorage.setItem(STORAGE_KEY, next); } catch {}
+    // Keep explicit links and reloads in the selected language, preserving scene parameters.
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', next);
+      window.history.replaceState(window.history.state, '', url);
+    } catch {}
     applyDom(document);
     return currentLang;
   }
 
   window.TrureI18n = {
     SUPPORTED,
+    DEFAULT_LANG,
     getLang: () => currentLang,
     setLang,
     t,
@@ -437,4 +590,6 @@
     realmName,
     applyDom
   };
+  // This script is deferred: localize loading states before the app or assistant starts.
+  applyDom(document);
 })();

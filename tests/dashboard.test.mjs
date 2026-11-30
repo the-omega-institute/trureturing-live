@@ -5,6 +5,7 @@ import {JSDOM} from 'jsdom';
 
 const html=await readFile(new URL('../site/index.html',import.meta.url),'utf8');
 const script=await readFile(new URL('../site/assets/app.mjs',import.meta.url),'utf8');
+const i18nScript=await readFile(new URL('../site/assets/i18n.js',import.meta.url),'utf8');
 const repository='the-omega-institute/trureturing';
 const bookRepository='the-omega-institute/trureturing-books';
 const stamp=new Date().toISOString();
@@ -37,8 +38,12 @@ function snapshot(){
 }
 async function settle(){await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));}
 async function boot(options={}){
-  const dom=new JSDOM(html,{url:'https://live.trureturing.org/',runScripts:'outside-only',pretendToBeVisual:true});
+  const dom=new JSDOM(html,{url:options.url||'https://live.trureturing.org/',runScripts:'outside-only',pretendToBeVisual:true});
   const win=dom.window,intervals=new Map(),responses={live:options.live||live(),snapshot:options.snapshot||snapshot(),conjectures:options.conjectures||null};
+  // Existing behavioral cases explicitly exercise Chinese; locale cases use a fresh visitor.
+  if(options.lang!==null)win.localStorage.setItem('trureturing-lang-v1',options.lang||'zh');
+  win.eval(i18nScript);
+  responses.offline=!!options.offline;
   win.matchMedia=query=>({matches:query.includes('prefers-reduced-motion')?!!options.reduced:query.includes('max-width')?!!options.mobile:false});
   win.HTMLElement.prototype.scrollIntoView=function(){};
   win.AbortSignal=AbortSignal;
@@ -213,7 +218,7 @@ test('public strings stay text and hostile links cannot execute; publications re
     assert.equal(doc.querySelector('.paper-authors').textContent,'<script>alert(1)</script>');
     assert.equal(doc.querySelector('.paper-authors script'),null);
     assert.equal(doc.querySelector('.paper-type').textContent,'预印本');
-    assert.equal(doc.querySelector('.paper-title').title,'An exact finite construction');
+    assert.equal(doc.querySelector('.paper-title').title,'有限构造中的边界');
   }finally{dom.window.close();}
 });
 
@@ -1435,4 +1440,80 @@ test('the guide can find a sourced research change in a busy batch and receive a
     assert.equal(digest(), undefined);
     active.abort();
   } finally { dom.window.close(); }
+});
+
+function assertEnglishInterface(doc){
+  for(const node of doc.querySelectorAll('body *')){
+    if(node.closest('.lang-switcher'))continue;
+    if(!node.children.length)assert.doesNotMatch(node.textContent,/\p{Script=Han}/u,node.outerHTML.slice(0,240));
+    for(const attr of ['title','aria-label'])assert.doesNotMatch(node.getAttribute(attr)||'',/\p{Script=Han}/u,node.outerHTML.slice(0,240));
+  }
+}
+
+test('English is complete on first visit, while offline, through every drawer and deck, and after live updates',async()=>{
+  for(const scenario of [{},{offline:true},{mobile:true}]){
+    const offline=!!scenario.offline;
+    const {dom,win,doc,responses,tick}=await boot({lang:null,...scenario});try{
+      assert.equal(win.TrureI18n.getLang(),'en');
+      assertEnglishInterface(doc);
+      for(const tab of doc.querySelectorAll('[data-dock-tab]')){tab.click();assertEnglishInterface(doc);}
+      if(!offline){
+        for(const button of doc.querySelectorAll('[data-department]')){
+          button.click();assertEnglishInterface(doc);doc.querySelector('#lens-back').click();
+        }
+        responses.live.organization.recent.unshift(activity('chinese-source','research','contribution',{label:'证明一个新的边界',status:'merged'}));
+        responses.live.organization.departments.find(d=>d.id==='research').activities.push(responses.live.organization.recent[0]);
+        await tick(8000);
+        assertEnglishInterface(doc);
+      }
+      doc.querySelector('[data-lang-btn="zh"]').click();
+      assert.equal(doc.documentElement.lang,'zh-CN');
+      assert.equal(doc.querySelector('.layer-switcher').getAttribute('aria-label'),'空间图层');
+      doc.querySelector('[data-lang-btn="en"]').click();
+      assertEnglishInterface(doc);
+    }finally{dom.window.close();}
+  }
+});
+
+test('language switches preserve dispatch history and translate an already open conjecture card',async()=>{
+  const ledger=JSON.parse(await readFile(new URL('../site/data/conjectures.json',import.meta.url),'utf8'));
+  const {dom,win,doc,responses,tick}=await boot({conjectures:ledger});try{
+    win.setLogMode('latest');
+    const remembered=win.buildSciFiLogPool().find(row=>row.text.includes('形式验证'));
+    assert.ok(remembered);
+    // Remove old events from the live window: scrollback still owns their source records.
+    const before=doc.querySelectorAll('.scifi-log-line').length;
+    responses.live.organization.recent=[];
+    await tick(8000);
+    const rec=win.conjectureRecords().find(r=>!r.live);
+    win.openLanternConjectureCard({rec,x:200,y:200});
+    assert.match(doc.querySelector('#galaxy-node-card').textContent,/猜想提灯/);
+    doc.querySelector('[data-lang-btn="en"]').click();
+    assert.equal(doc.querySelectorAll('.scifi-log-line').length,before);
+    assert.match(doc.querySelector('#galaxy-node-card').textContent,/Conjecture Lantern/);
+    assert.doesNotMatch(doc.querySelector('#galaxy-node-card').textContent,/\p{Script=Han}/u);
+    doc.querySelector('[data-lang-btn="zh"]').click();
+    assert.match(doc.querySelector('#galaxy-node-card').textContent,/猜想提灯/);
+    assert.ok(doc.querySelector('#galaxy-node-card').textContent.includes(rec.title));
+  }finally{dom.window.close();}
+});
+
+test('embedded GitHub views cache separately by language and refresh their current chrome on switch',async()=>{
+  const {dom,win,doc}=await boot({lang:null});try{
+    let requests=0;
+    win.fetch=async()=>{requests++;return {ok:true,json:async()=>({title:'A public issue',number:42,state:'open',comments:3,user:{login:'researcher'},created_at:stamp,labels:[],body_html:'<p>Original source.</p>'})};};
+    const url=`https://github.com/${repository}/issues/42`;
+    win.openInlineBrowser(url);await settle();
+    const frame=doc.querySelector('.ib-native');
+    assert.match(frame.getAttribute('srcdoc'),/lang="en"/);
+    assert.match(frame.getAttribute('srcdoc'),/Opened/);
+    doc.querySelector('[data-lang-btn="zh"]').click();await settle();
+    assert.equal(doc.querySelector('.ib-kind').textContent,'议题');
+    assert.match(frame.getAttribute('srcdoc'),/lang="zh-CN"/);
+    assert.match(frame.getAttribute('srcdoc'),/创建于/);
+    doc.querySelector('[data-lang-btn="en"]').click();await settle();
+    assert.match(frame.getAttribute('srcdoc'),/Opened/);
+    assert.doesNotMatch(frame.getAttribute('srcdoc'),/创建于/);
+    assert.equal(requests,2,'each language reuses only its own rendered cache');
+  }finally{dom.window.close();}
 });
