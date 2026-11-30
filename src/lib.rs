@@ -20,3 +20,5 @@ pub fn token() -> String {
 }
 
 pub mod health;
+pub mod maintenance;
+pub mod publication;

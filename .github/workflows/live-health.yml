@@ -93,6 +93,39 @@ jobs:
             /tmp/health-verdict.json
           retention-days: 7
           if-no-files-found: error
+  handoff:
+    needs: [reader, diagnose]
+    if: always() && github.event_name == 'schedule' && github.event.schedule == '30 2 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: public-reader-health
+          path: ${{ runner.temp }}/health-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.diagnose.outputs.config_state == 'configured'
+        with:
+          name: live-health-verdict
+          path: ${{ runner.temp }}/health-evidence
+      - name: Request the existing scoped repair only for an admitted daily anomaly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEALTH_SCHEDULE: ${{ github.event.schedule }}
+        run: .build/release/observatory queue-display-repair --evidence "$RUNNER_TEMP/health-evidence"
   report:
     needs: diagnose
     if: always() && needs.diagnose.outputs.config_state == 'configured' && needs.diagnose.outputs.verdict != 'healthy'

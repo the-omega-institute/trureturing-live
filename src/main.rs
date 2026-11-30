@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use live_harness::{
-    publication::{Api, GithubApi, recent_successes},
+    publication::{Api, GithubApi},
     store,
 };
 use serde_json::{Value, json};
@@ -20,6 +20,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    QueueDisplayRepair {
+        #[arg(long)]
+        evidence: PathBuf,
+    },
     ReaderHealth {
         #[arg(long)]
         output: PathBuf,
@@ -51,12 +55,8 @@ enum Command {
     PagesRateGate {
         #[arg(long, default_value = "the-omega-institute/trureturing-live")]
         repo: String,
-        #[arg(long, default_value = "pages.yml")]
-        workflow: String,
         #[arg(long, default_value_t = 10)]
         max_per_hour: usize,
-        #[arg(long)]
-        force: bool,
     },
     #[command(flatten)]
     Guard(guard::Commands),
@@ -65,6 +65,7 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let root = cli.root.canonicalize()?;
     match cli.command {
+        Command::QueueDisplayRepair { evidence } => trureturing_live::maintenance::run(&evidence)?,
         Command::ReaderHealth { output } => trureturing_live::health::run(&output)?,
         Command::Collect { config, output } => {
             let config: Value = store::read_json(&config.unwrap_or(root.join("config.json")))?;
@@ -104,43 +105,32 @@ fn run() -> Result<()> {
             let (n, d, f) = nebula::build(&input["manifest"], &input["layout"], &input["graph"])?;
             store::atomic_json(&output, &json!({"nebula":n,"details":d,"full":f}))?;
         }
-        Command::PagesRateGate {
-            repo,
-            workflow,
-            max_per_hour,
-            force,
-        } => {
+        Command::PagesRateGate { repo, max_per_hour } => {
+            anyhow::ensure!(
+                repo == trureturing_live::maintenance::REPO,
+                "foreign Pages target"
+            );
+            anyhow::ensure!(
+                (1..=10).contains(&max_per_hour),
+                "Pages admission limit must be between one and ten"
+            );
             let api = GithubApi::new(trureturing_live::token(), 5, None)?;
-            let recent = api
-                .get(
-                    &format!("/repos/{repo}/actions/workflows/{workflow}/runs"),
-                    &[("status", "completed".into()), ("per_page", "40".into())],
-                )
-                .map(|r| {
-                    recent_successes(
-                        rows(&r.value["workflow_runs"]),
-                        chrono::Utc::now(),
-                        std::env::var("GITHUB_RUN_ID")
-                            .ok()
-                            .and_then(|v| v.parse().ok()),
-                    )
-                });
-            let count = match recent {
-                Ok(n) => n,
-                Err(e) => {
-                    eprintln!(
-                        "Pages rate check unavailable; retaining existing fail-open policy: {e}"
-                    );
-                    0
-                }
-            };
-            let allow = force
-                || std::env::var("FORCE_DEPLOY").is_ok_and(|v| v == "true")
-                || count < max_per_hour;
+            let inventory = api.get(
+                &format!("/repos/{repo}/deployments"),
+                &[
+                    ("environment", "github-pages".into()),
+                    ("per_page", "100".into()),
+                ],
+            )?;
+            let count = trureturing_live::publication::recent_creations(
+                &inventory.value,
+                chrono::Utc::now(),
+            )?;
+            let allow = count < max_per_hour;
             guard::github_output("allow_deploy", &allow.to_string())?;
             guard::github_output("recent_count", &count.to_string())?;
             println!(
-                "Pages gate: {allow}; {count}/{max_per_hour} successful deploys in the last hour"
+                "Pages gate: {allow}; {count}/{max_per_hour} deployment creations in the last hour"
             );
         }
         Command::Guard(command) => guard::run(command, &root)?,

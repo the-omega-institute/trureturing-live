@@ -5,12 +5,6 @@ on:
   schedule:
     - cron: '17 */2 * * *'
   workflow_dispatch:
-    inputs:
-      force_deploy:
-        description: 'Bypass the 10/hour Pages rate gate for an urgent manual deploy'
-        required: false
-        type: boolean
-        default: false
 concurrency:
   group: pages-exclusive-deploy
   cancel-in-progress: false
@@ -41,8 +35,7 @@ jobs:
         name: Check Pages deployment budget in Rust
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE_DEPLOY: ${{ inputs.force_deploy }}
-        run: .build/release/observatory pages-rate-gate --workflow pages.yml --max-per-hour 10
+        run: .build/release/observatory pages-rate-gate --max-per-hour 10
   observe:
     needs: gate
     if: needs.gate.outputs.allow_deploy == 'true'
