@@ -3,30 +3,27 @@ on:
   workflow_dispatch:
     inputs:
       mission:
-        description: 'Scoped repair or scene-switch mission'
+        description: Scoped repair or scene-switch mission
         required: true
         type: choice
         default: repair-display
-        options:
-          - repair-display
-          - scene-switch
+        options: [repair-display, scene-switch]
       issue_number:
-        description: 'Optional issue number to reference (e.g. filed by live-health)'
+        description: Optional issue number to reference
         required: false
         type: string
         default: ''
       note:
-        description: 'Optional instruction (e.g. target look/scene or specific display fix)'
+        description: Optional scoped presentation instruction
         required: false
         type: string
         default: ''
-
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.build
 permissions: {}
-
 concurrency:
   group: trureturing-live-repair
   cancel-in-progress: false
-
 jobs:
   propose:
     runs-on: ubuntu-24.04
@@ -39,122 +36,45 @@ jobs:
       has_changes: ${{ steps.export.outputs.has_changes }}
       base_sha: ${{ steps.export.outputs.base_sha }}
     steps:
-      - name: Check Omega Live Ops repair key configuration
-        id: config
-        env:
-          NYXID_KEY: ${{ secrets.NYXID_LIVE_REPAIR_KEY }}
-          NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
-        run: |
-          if [ -z "$NYXID_KEY" ] || [ -z "$NYXID_BASE_URL" ]; then
-            echo "state=not_configured" >> "$GITHUB_OUTPUT"
-            {
-              echo "### Live Repair Caretaker: Not Configured"
-              echo "- Missing \`NYXID_LIVE_REPAIR_KEY\` or \`NYXID_LIVE_CODEX_BASE_URL\`."
-              echo "- No repair patch was generated."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "state=configured" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: steps.config.outputs.state == 'configured'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           submodules: true
-
-      - name: Fetch optional read-only issue context (isolated before model runs)
-        if: steps.config.outputs.state == 'configured'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - id: config
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ inputs.issue_number }}
-        run: |
-          : > /tmp/issue-ctx.txt
-          if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-            gh issue view "$ISSUE_NUMBER" --repo "$REPO" --json title,body --jq '"\(.title)\n\(.body)"' > /tmp/issue-ctx.txt || true
-          fi
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+          NYXID_KEY: ${{ secrets.NYXID_LIVE_REPAIR_KEY }}
+          NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
+        run: .build/release/observatory configure-caretaker --kind repair
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: steps.config.outputs.state == 'configured'
         with:
           node-version: '22'
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        if: steps.config.outputs.state == 'configured'
-        with:
-          python-version: '3.12'
-
-      - name: Install test dependencies & Codex CLI
+      - name: Install CLI transports and frontend test dependencies
         if: steps.config.outputs.state == 'configured'
         run: |
           npm ci --ignore-scripts
           npm install -g @openai/codex
-
-      - name: Run scoped live-repair Codex mission (zero GitHub token)
+      - name: Propose and validate scoped patch in Rust
+        id: export
         if: steps.config.outputs.state == 'configured'
         env:
+          GH_TOKEN: ${{ github.token }}
           NYXID_API_KEY: ${{ secrets.NYXID_LIVE_REPAIR_KEY }}
           NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
           CODEX_MODEL: ${{ vars.NYXID_LIVE_CODEX_MODEL }}
           MISSION: ${{ inputs.mission }}
           ISSUE_NUMBER: ${{ inputs.issue_number }}
           OPERATOR_NOTE: ${{ inputs.note }}
-        run: |
-          set -euo pipefail
-          model="${CODEX_MODEL:-gpt-6.1-sol}"
-          codex_home="$RUNNER_TEMP/codex-home"
-          mkdir -p "$codex_home"
-          cat <<EOF > "$codex_home/config.toml"
-          approval_policy = "never"
-          model_provider = "nyxid"
-          model = "${model}"
-
-          [model_providers.nyxid]
-          name = "nyxid"
-          base_url = "${NYXID_BASE_URL}"
-          wire_api = "responses"
-          env_key = "NYXID_API_KEY"
-          EOF
-
-          cat <<'EOF' > /tmp/repair-prompt.txt
-          You are the lightweight live-repair caretaker for the-omega-institute/trureturing-live (NyxID org: Omega Live Ops).
-          HARD BOUNDARIES:
-          - Only make small, surgical presentation/display/scene/sync fixes inside site/, scripts/, or tests/.
-          - NEVER modify workflows, secrets, deployment gates, or files outside site/, scripts/, tests/.
-          - NEVER expose GitHub usernames in UI code or comments.
-          - Run `python3 -m unittest discover -s tests` and `npm test` and ensure all tests pass.
-          - Do NOT run git push or gh pr create; a separate trusted job validates and publishes your patch.
-          EOF
-          printf "\nMission: %s\nOperator note: %s\nLinked issue #%s:\n" \
-            "$MISSION" "$OPERATOR_NOTE" "$ISSUE_NUMBER" >> /tmp/repair-prompt.txt
-          cat /tmp/issue-ctx.txt >> /tmp/repair-prompt.txt
-
-          CODEX_HOME="$codex_home" codex exec \
-            --ephemeral \
-            --sandbox workspace-write \
-            - < /tmp/repair-prompt.txt
-
-      - name: Export and scope-validate candidate patch
-        id: export
-        if: steps.config.outputs.state == 'configured'
-        run: |
-          set -euo pipefail
-          base_sha=$(git rev-parse HEAD)
-          out=$(python3 scripts/caretaker_guard.py export-patch \
-            --repo-dir . \
-            --allowed-prefix site/ \
-            --allowed-prefix scripts/ \
-            --allowed-prefix tests/ \
-            --out-patch /tmp/repair.patch \
-            --out-manifest /tmp/repair-manifest.json)
-          echo "$out"
-          has_changes=$(echo "$out" | awk -F= '$1=="has_changes"{print $2}')
-          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
-          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-
-      - name: Upload scoped repair patch artifact
+        run: .build/release/observatory caretaker --kind repair --phase propose
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.config.outputs.state == 'configured' && steps.export.outputs.has_changes == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: live-repair-patch
           path: |
@@ -162,7 +82,6 @@ jobs:
             /tmp/repair-manifest.json
           retention-days: 3
           if-no-files-found: error
-
   publish:
     needs: propose
     if: needs.propose.outputs.config_state == 'configured' && needs.propose.outputs.has_changes == 'true'
@@ -172,113 +91,28 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Prevent duplicate repair PRs (at most 1 open)
-        id: guard
-        env:
-          GH_TOKEN: ${{ secrets.LIVE_REPAIR_PR_TOKEN || github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          open_prs=$(gh pr list --repo "$REPO" --state open --head caretaker/live-repair --json number --jq 'length')
-          if [ "${open_prs:-0}" -ge 1 ]; then
-            echo "allow=false" >> "$GITHUB_OUTPUT"
-            echo "An automated live-repair PR is already open; skipping."
-          else
-            echo "allow=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: steps.guard.outputs.allow == 'true'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.propose.outputs.base_sha }}
           token: ${{ secrets.LIVE_REPAIR_PR_TOKEN || github.token }}
           submodules: true
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.guard.outputs.allow == 'true'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        if: steps.guard.outputs.allow == 'true'
-        with:
-          python-version: '3.12'
-
-      - name: Download candidate patch artifact
-        if: steps.guard.outputs.allow == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: live-repair-patch
           path: /tmp/repair-bundle
-
-      - name: Independently verify patch scope, apply cleanly, and run trusted tests
-        if: steps.guard.outputs.allow == 'true'
-        run: |
-          set -euo pipefail
-          python3 scripts/caretaker_guard.py verify-patch \
-            --repo-dir . \
-            --allowed-prefix site/ \
-            --allowed-prefix scripts/ \
-            --allowed-prefix tests/ \
-            --patch /tmp/repair-bundle/repair.patch \
-            --manifest /tmp/repair-bundle/repair-manifest.json
-          python3 -m unittest discover -s tests -v
-          npm ci --ignore-scripts
-          npm test
-
-      - name: Push validated candidate branch and open PR
-        if: steps.guard.outputs.allow == 'true'
+      - run: npm ci --ignore-scripts
+      - name: Independently verify, test and publish scoped patch in Rust
         env:
           GH_TOKEN: ${{ secrets.LIVE_REPAIR_PR_TOKEN || github.token }}
-          HAS_CUSTOM_PR_TOKEN: ${{ secrets.LIVE_REPAIR_PR_TOKEN != '' }}
-          REPO: ${{ github.repository }}
-          MISSION: ${{ inputs.mission }}
-          ISSUE_NUMBER: ${{ inputs.issue_number }}
-          BASE_SHA: ${{ needs.propose.outputs.base_sha }}
-        run: |
-          set -euo pipefail
-          git config user.name "omega-live-repair[bot]"
-          git config user.email "omega-live-repair[bot]@users.noreply.github.com"
-          git checkout -B caretaker/live-repair
-          git commit -m "chore(live-repair): automated ${MISSION} update"
-          head_sha=$(git rev-parse HEAD)
-          git push -u origin caretaker/live-repair --force-with-lease
-
-          target="self"
-          ref_line=""
-          if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-            target="${REPO}#${ISSUE_NUMBER}"
-            ref_line="Addresses #${ISSUE_NUMBER}."
-          fi
-          ci_note="Opened with default GITHUB_TOKEN (note: GitHub does not auto-trigger \`on: pull_request\` workflows for default GITHUB_TOKEN PRs; configure \`LIVE_REPAIR_PR_TOKEN\` or dispatch \`Check dashboard\` before merge)."
-          if [ "$HAS_CUSTOM_PR_TOKEN" = "true" ]; then
-            ci_note="Opened with scoped \`LIVE_REPAIR_PR_TOKEN\` so \`Check dashboard\` auto-triggers on PR creation."
-          fi
-          event_line=$(python3 scripts/format_agent_event.py \
-            --agent codex/live-ops/repair \
-            --action pr \
-            --state progress \
-            --target "$target")
-
-          cat <<EOF > /tmp/pr-body.md
-          Automated scoped \`${MISSION}\` patch prepared by **live-repair** (NyxID org: \`Omega Live Ops\`) and published via isolated trusted job.
-          ${ref_line}
-
-          - Base SHA: \`${BASE_SHA}\` · Candidate SHA: \`${head_sha}\`
-          - Scope enforced independently before and after \`git apply\` (\`site/\`, \`scripts/\`, \`tests/\` only).
-          - Trusted verification passed (\`unittest\` + \`npm test\`).
-          - CI identity: ${ci_note}
-
-          ${event_line}
-          EOF
-
-          pr_url=$(gh pr create --repo "$REPO" \
-            --base main \
-            --head caretaker/live-repair \
-            --title "chore(live-repair): automated ${MISSION} update" \
-            --body-file /tmp/pr-body.md)
-          {
-            echo "### Live Repair PR Published"
-            echo "- PR: ${pr_url}"
-            echo "- Base SHA: \`${BASE_SHA}\`"
-            echo "- Candidate SHA: \`${head_sha}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          LIVE_REPAIR_TOKEN_KIND: ${{ secrets.LIVE_REPAIR_PR_TOKEN != '' && 'personal' || 'repository' }}
+        run: .build/release/observatory caretaker --kind repair --phase publish
