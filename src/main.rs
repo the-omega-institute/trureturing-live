@@ -20,6 +20,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    ReaderHealth {
+        #[arg(long)]
+        output: PathBuf,
+    },
     Collect {
         #[arg(long)]
         config: Option<PathBuf>,
@@ -61,6 +65,7 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let root = cli.root.canonicalize()?;
     match cli.command {
+        Command::ReaderHealth { output } => trureturing_live::health::run(&output)?,
         Command::Collect { config, output } => {
             let config: Value = store::read_json(&config.unwrap_or(root.join("config.json")))?;
             let api = GithubApi::new(trureturing_live::token(), 75, None)?;

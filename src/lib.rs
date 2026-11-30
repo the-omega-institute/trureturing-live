@@ -18,3 +18,5 @@ pub fn token() -> String {
         .or_else(|_| std::env::var("GITHUB_TOKEN"))
         .unwrap_or_default()
 }
+
+pub mod health;

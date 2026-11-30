@@ -160,3 +160,5 @@ Related public repositories are discovered automatically for the panorama. Add a
 The foundation's `report` command supports owner-approved independent sessions, public task registrations, and expiring presence. This deployment has no private session feed attached. Such a feed needs separate private checkpoint storage: the public recovery publisher deliberately rejects runtime records. GitHub accounts, issue claims, and CI trigger accounts never establish a model identity or current session presence.
 
 Code: MIT. Source GitHub records retain their original authorship and repository identity.
+
+The Live Health workflow also runs an hourly Rust public-reader check without a model key. It verifies the deployed snapshot and the actual continuous reader independently, including the immutable publication SHA, source errors and a three-minute observation age. Daily model diagnosis keeps its existing cadence; missing model configuration cannot skip these deterministic checks. The check is a command of the native observatory and shares its source and deployment identity.
