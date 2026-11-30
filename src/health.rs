@@ -99,3 +99,41 @@ mod tests {
         assert_eq!(assess(&s, &r, n)["state"], "healthy");
     }
 }
+
+pub fn run(output: &std::path::Path) -> anyhow::Result<()> {
+    use std::io::Read;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("mathesis-paper-factory-verification")
+        .build()?;
+    let read = |url: &str| -> anyhow::Result<Value> {
+        let response = client.get(url).send()?.error_for_status()?;
+        anyhow::ensure!(
+            response.url().scheme() == "https",
+            "non-HTTPS public response"
+        );
+        let mut bytes = Vec::new();
+        response.take(8 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            bytes.len() <= 8 * 1024 * 1024,
+            "public response exceeds bound"
+        );
+        Ok(serde_json::from_slice(&bytes)?)
+    };
+    let result = match (
+        read("https://live.trureturing.org/data/snapshot.json"),
+        read("https://trureturing-live-reader.vercel.app/api/live"),
+    ) {
+        (Ok(s), Ok(r)) => assess(&s, &r, Utc::now()),
+        _ => {
+            json!({"schema":"live.reader-health.v1","state":"unresolved","failures":["public_read_unavailable"]})
+        }
+    };
+    std::fs::write(output, serde_json::to_vec_pretty(&result)?)?;
+    println!("{result}");
+    anyhow::ensure!(
+        result["state"] == "healthy",
+        "continuous reader remains unhealthy"
+    );
+    Ok(())
+}

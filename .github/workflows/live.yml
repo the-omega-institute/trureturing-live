@@ -6,6 +6,8 @@ on:
 concurrency:
   group: continuous-public-observer
   cancel-in-progress: false
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.build
 permissions:
   contents: write
 jobs:
@@ -21,13 +23,9 @@ jobs:
           toolchain: '1.95.0'
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: vendor/live-harness -> ../../.build/live-harness
-      - name: Build pinned event foundation
-        run: sh tools/build-foundation.sh
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Observe and publish once per minute
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - name: Observe and publish on a 25-second heartbeat in Rust
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/live.py --minutes 55
+        run: .build/release/observatory live --minutes 55
