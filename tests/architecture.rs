@@ -74,7 +74,17 @@ fn existing_schedules_concurrency_and_permission_boundaries_remain() {
     ] {
         let s = fs::read_to_string(root.join(".github/workflows").join(name)).unwrap();
         assert!(s.contains("persist-credentials: false"));
-        assert!(!s.contains("actions: write"));
+        if name == "live-health.yml" {
+            let (before, handoff) = s.split_once("\n  handoff:\n").unwrap();
+            let (handoff, after) = handoff.split_once("\n  report:\n").unwrap();
+            assert!(!before.contains("actions: write") && !after.contains("actions: write"));
+            assert_eq!(handoff.matches("actions: write").count(), 1);
+            assert!(!handoff.contains("secrets."));
+            assert!(handoff.contains("queue-display-repair --evidence"));
+            assert!(handoff.contains("github.event.schedule == '30 2 * * *'"));
+        } else {
+            assert!(!s.contains("actions: write"));
+        }
         assert!(!s.contains("self-hosted"));
     }
 }

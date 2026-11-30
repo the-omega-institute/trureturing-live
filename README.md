@@ -162,3 +162,16 @@ The foundation's `report` command supports owner-approved independent sessions, 
 Code: MIT. Source GitHub records retain their original authorship and repository identity.
 
 The Live Health workflow also runs an hourly Rust public-reader check without a model key. It verifies the deployed snapshot and the actual continuous reader independently, including the immutable publication SHA, source errors and a three-minute observation age. Daily model diagnosis keeps its existing cadence; missing model configuration cannot skip these deterministic checks. The check is a command of the native observatory and shares its source and deployment identity.
+
+The daily scheduled health run can request the existing scoped display repair.
+Rust admits only the original attempt on main, with actual unhealthy reader
+evidence or a completed anomaly diagnosis. Healthy, hourly, manual and rerun
+invocations do not dispatch it; an open caretaker repair PR also prevents another
+request. The trusted handoff reads this run's retained evidence and has only
+repository read and Actions dispatch permissions, with no model key. Repair keeps
+its existing site/tests scope, tests and separate PR publisher. An uncertain
+dispatch is not retried under a new source identity.
+
+Pages admission counts all actual github-pages deployment creations in the
+rolling hour, including failed and unfinished attempts. Invalid or unavailable
+inventory stops admission. The maximum is ten, with no manual force bypass.
