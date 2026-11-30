@@ -7,3 +7,5 @@ site/data/snapshot.json
 node_modules/
 test-results/
 .build/
+
+/tools/live-health/target/
