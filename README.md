@@ -76,25 +76,42 @@ The organization event foundation is a pinned source dependency at `vendor/live-
 
 ```sh
 git submodule update --init
-sh tools/build-foundation.sh
-GH_TOKEN="$(gh auth token)" python3 scripts/live.py --once --output /tmp/live.json
+sh tools/build-observatory.sh
+GH_TOKEN="$(gh auth token)" .build/release/observatory live --once --output /tmp/live.json
 ```
 
 `organization.json` belongs to this deployment. It assigns explicit public sources to research, independent review, formal verification, books, publication, outreach, and tools, with human direction represented separately. The reusable Rust foundation **and** a generic, organization-agnostic zero-build 3D starter UI (`ui/`) are maintained in [the-omega-institute/trureturing-live-template](https://github.com/the-omega-institute/trureturing-live-template) — fork that repository if you want to deploy a live observatory for your own GitHub organization.
 
 ```sh
-python3 scripts/collect.py --use-gh
-python3 -m http.server 8780 --directory site
+GH_TOKEN="$(gh auth token)" .build/release/observatory collect
+npx serve site --listen 8780
 ```
 
-Open http://localhost:8780. `--use-gh` reads the existing GitHub CLI credential into the collector process without writing it to the snapshot. Alternatively, provide `GH_TOKEN`.
+Open http://localhost:8780. The shell reads the existing GitHub CLI credential into the Rust collector process without writing it to the snapshot. Alternatively, provide `GH_TOKEN`. The optional static development server and the browser UI only serve/present artifacts; they do not orchestrate observation or publication.
 
 ```sh
-python3 -m unittest discover -s tests -v
-node --check site/assets/app.mjs
 npm ci --ignore-scripts
-npm test
+sh tools/check.sh
 ```
+
+## Native automation architecture
+
+Both this deployment and the pinned template implement their automation core in Rust. There are no Python pipeline implementations or JavaScript server-side business handlers. Workflow YAML performs checkout/toolchain/artifact setup and delegates decisions to native commands; shell entry points only invoke Cargo.
+
+| Responsibility | Rust implementation | Entry point |
+|---|---|---|
+| Public GitHub transport, budget, bounded retries, source cadence, ETags | Template `src/github.rs`, `src/publication.rs` | Rust library calls |
+| Event validation, deterministic reduction, locking, atomic state and view projection | Template `src/lib.rs`, `src/store.rs`, `src/adapters.rs` | Rust library calls |
+| Repository discovery, public task/run projection, publication index | Live `src/collect.rs` | `observatory collect` |
+| Heartbeat, source-cache reuse, public recovery, growth tracking, owned-pointer publication | Live `src/live.rs` and template `publication` | `observatory live` |
+| Published Truth DAG adaptation and three visualization artifacts | Live `src/nebula.rs` | `observatory sync-truth-nebula` |
+| Pages deployment-window decision | Live CLI and template `recent_successes` | `observatory pages-rate-gate` |
+| Health probes/model verdicts, scoped repair/template patch validation, publication decisions | Live `src/guard.rs` | `observatory caretaker`, `export-patch`, `verify-patch` |
+| Immutable public read relay and cache | Live `src/reader.rs`, `api/live.rs` | Native Vercel function `/api/live` |
+
+HTML, CSS, WebGL and browser JavaScript render and interact with the published data. GitHub Actions and Vercel supply execution/hosting; GitHub/Codex CLIs are external transports invoked by the Rust caretaker. The existing schedules, exclusive observer/deploy concurrency, deployment rate limit, read/write job separation and branch-scope protections remain in place. No workflow or release depends on a personal machine.
+
+For reproducible offline atlas validation, `observatory project-atlas --input bundle.json --output projection.json` accepts a JSON object containing `manifest`, `layout`, and `graph`. The checked-in compact fixture preserves a pre-migration projection for exact JSON parity tests. Rust tests also enforce the absence of non-Rust production entry points.
 
 ## Data and meaning
 
@@ -116,13 +133,13 @@ The frontend checks the panorama snapshot every 60 seconds, polls the live organ
 
 ## Automatic observation and publication
 
-`.github/workflows/pages.yml` deploys on `main` pushes, manual dispatch, and a two-hour fallback schedule (`17 */2 * * *`), guarded by a 10/hour Pages deployment rate gate (`scripts/pages_rate_gate.py`). It reads public GitHub records with the job's short-lived `GITHUB_TOKEN`, syncs the Truth DAG nebula snapshot, and publishes the static site to GitHub Pages. It does not place credentials in browser code or require access to private source repositories. The collector caps each collection at 75 logical API requests (one bounded retry for transient transport/server errors).
+`.github/workflows/pages.yml` deploys on `main` pushes, manual dispatch, and a two-hour fallback schedule (`17 */2 * * *`), guarded by a 10/hour Pages deployment rate gate (`observatory pages-rate-gate`). It reads public GitHub records with the job's short-lived `GITHUB_TOKEN`, syncs the Truth DAG nebula snapshot, and publishes the static site to GitHub Pages. It does not place credentials in browser code or require access to private source repositories. The collector caps each collection at 75 logical API requests (one bounded retry for transient transport/server errors).
 
 Pages uses `build_type: workflow` and the custom domain in `site/CNAME`. The existing Cloudflare route for `live.trureturing.org` reaches GitHub Pages; for a new hostname, point a CNAME to `the-omega-institute.github.io` before attaching the Pages custom domain and HTTPS.
 
 ## Continuous collaboration channel
 
-`.github/workflows/live.yml` maintains one observer for 55 minutes, running `scripts/live.py` on a **25-second** heartbeat (`INTERVAL_SECONDS = 25`). Its five-minute schedule acts as a watchdog: concurrency permits one active observer and one pending replacement. The Rust foundation reads the sources in `organization.json`, grouped by repository with four bounded reader workers:
+`.github/workflows/live.yml` maintains one observer for 55 minutes, running the native `observatory live` command on a **25-second** native heartbeat. Its five-minute schedule acts as a watchdog: concurrency permits one active observer and one pending replacement. The Rust foundation reads the sources in `organization.json`, grouped by repository with four bounded reader workers:
 
 - High-frequency sources (core/book discussions, core/book CI checks, outreach coordinator): **25s** cadence.
 - Primary PR, issue, review, and publication sources: **90s** cadence.
@@ -132,7 +149,7 @@ Conditional ETag (`304 Not Modified`) requests reuse source-confirmed unchanged 
 
 The observer writes `live.json` to the **machine-owned `live-data` branch** using the job's short-lived repository token. This is a current-state pointer: each publication replaces its orphan commit rather than growing Git history with telemetry. The publisher checks the ownership marker and expected head and refuses to replace human work or a changed pointer. Do not use this branch for source work. `live.json` includes an `organization` field with the `ai-org.live.v1` public view. A separate `organization-checkpoint.json` preserves only already-public GitHub recovery metadata between workers (runtime registrations and runtime records are rejected before publication). The native HTTP cache stays on the runner and is never published.
 
-A public read-only reader resolves the latest commit from GitHub's Atom feed and loads the JSON at that immutable SHA, bypassing raw branch caches. The reader is `https://trureturing-live-reader.vercel.app/api/live`, implemented by `api/live.mjs`. It reads two fixed public GitHub URLs without a token, allows only reads, and sets edge caching to `s-maxage=3, stale-while-revalidate=5`. `publication_sha` binds each response to the observed data commit. The Vercel project is `trureturing-live-reader`; deploy its source with `vercel deploy --prod --yes`. It has no GitHub credential or connection to private repositories.
+A public read-only reader resolves the latest commit from GitHub's Atom feed and loads the JSON at that immutable SHA, bypassing raw branch caches. The reader is `https://trureturing-live-reader.vercel.app/api/live`, implemented by `api/live.rs` and `src/reader.rs` using Vercel’s official Rust runtime. It reads two fixed public GitHub URLs without a token, allows only reads, and sets edge caching to `s-maxage=3, stale-while-revalidate=5`. `publication_sha` binds each response to the observed data commit. The Vercel project is `trureturing-live-reader`; deploy its source with `vercel deploy --prod --yes`. It has no GitHub credential or connection to private repositories.
 
 Only bounded excerpts of public discussion prose are projected. Code dumps, credential-like strings, local paths, and contact addresses are omitted. Each excerpt links to its original record. Accounts, explicit mentions, and declared sessions retain distinct meanings: co-participation in one issue is not evidence of an internal direct message or an independently verified AI identity.
 

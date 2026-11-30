@@ -14,32 +14,35 @@ on:
 concurrency:
   group: pages-exclusive-deploy
   cancel-in-progress: false
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.build
 permissions:
   actions: read
   contents: read
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     outputs:
       allow_deploy: ${{ steps.rate.outputs.allow_deploy }}
       recent_count: ${{ steps.rate.outputs.recent_count }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
       - id: rate
-        name: Check 10/hour Pages deployment budget
+        name: Check Pages deployment budget in Rust
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
-        run: |
-          if [ "$FORCE_DEPLOY" = "true" ]; then
-            python scripts/pages_rate_gate.py --workflow pages.yml --max-per-hour 10 --force
-          else
-            python scripts/pages_rate_gate.py --workflow pages.yml --max-per-hour 10
-          fi
+        run: .build/release/observatory pages-rate-gate --workflow pages.yml --max-per-hour 10
   observe:
     needs: gate
     if: needs.gate.outputs.allow_deploy == 'true'
@@ -47,16 +50,23 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests -v
-      - name: Collect public GitHub activity
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - run: cargo test --locked
+      - name: Collect public GitHub activity in Rust
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/collect.py
-      - name: Sync Truth DAG nebula snapshot
-        run: python scripts/sync_truth_nebula.py || true
+        run: .build/release/observatory collect
+      - name: Sync published Truth DAG artifacts in Rust
+        run: .build/release/observatory sync-truth-nebula
+        continue-on-error: true
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

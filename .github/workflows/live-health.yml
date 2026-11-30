@@ -1,22 +1,20 @@
 name: Live Health Caretaker (Omega Live Ops)
 on:
   schedule:
-    # Low-frequency daily health check (read-only diagnosis separated from GitHub issue writes)
     - cron: '30 2 * * *'
   workflow_dispatch:
     inputs:
       note:
-        description: 'Optional focus note for the health audit'
+        description: Optional focus note for the health audit
         required: false
         type: string
         default: ''
-
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.build
 permissions: {}
-
 concurrency:
   group: trureturing-live-health
   cancel-in-progress: false
-
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
@@ -28,137 +26,41 @@ jobs:
       verdict: ${{ steps.evaluate.outputs.verdict }}
       model_status: ${{ steps.evaluate.outputs.model_status }}
     steps:
-      - name: Check Omega Live Ops health key configuration
-        id: config
-        env:
-          NYXID_KEY: ${{ secrets.NYXID_LIVE_HEALTH_KEY }}
-          NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
-        run: |
-          if [ -z "$NYXID_KEY" ] || [ -z "$NYXID_BASE_URL" ]; then
-            echo "state=not_configured" >> "$GITHUB_OUTPUT"
-            {
-              echo "### Live Health Caretaker: Not Configured"
-              echo "- Missing \`NYXID_LIVE_HEALTH_KEY\` or \`NYXID_LIVE_CODEX_BASE_URL\`."
-              echo "- No diagnosis was executed."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "state=configured" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: steps.config.outputs.state == 'configured'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
           submodules: true
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - id: config
+        name: Check health configuration in Rust
+        env:
+          NYXID_KEY: ${{ secrets.NYXID_LIVE_HEALTH_KEY }}
+          NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
+        run: .build/release/observatory configure-caretaker --kind health
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: steps.config.outputs.state == 'configured'
         with:
           node-version: '22'
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        if: steps.config.outputs.state == 'configured'
-        with:
-          python-version: '3.12'
-
-      - name: Run deterministic probes (tests + live identity & freshness)
-        id: probe
-        if: steps.config.outputs.state == 'configured'
-        run: |
-          set +e
-          npm ci --ignore-scripts > /tmp/probe-npm.log 2>&1
-          npm_rc=$?
-          python3 -m unittest discover -s tests -v > /tmp/probe-py.log 2>&1
-          py_rc=$?
-          npm test > /tmp/probe-js.log 2>&1
-          js_rc=$?
-          set -e
-          python3 scripts/caretaker_guard.py probe-live \
-            --npm-rc "$npm_rc" \
-            --py-rc "$py_rc" \
-            --js-rc "$js_rc" \
-            --out /tmp/probe.json
-          cat /tmp/probe.json
-
-      - name: Install Codex CLI
+      - name: Install model CLI transport
         if: steps.config.outputs.state == 'configured'
         run: npm install -g @openai/codex
-
-      - name: Run read-only Codex diagnosis (no GitHub write token)
-        id: model
+      - name: Run probes and read-only diagnosis in Rust
+        id: evaluate
         if: steps.config.outputs.state == 'configured'
         env:
           NYXID_API_KEY: ${{ secrets.NYXID_LIVE_HEALTH_KEY }}
           NYXID_BASE_URL: ${{ vars.NYXID_LIVE_CODEX_BASE_URL }}
           CODEX_MODEL: ${{ vars.NYXID_LIVE_CODEX_MODEL }}
           AUDIT_NOTE: ${{ inputs.note }}
-        run: |
-          set -euo pipefail
-          model="${CODEX_MODEL:-gpt-6.1-sol}"
-          codex_home="$RUNNER_TEMP/codex-home"
-          mkdir -p "$codex_home"
-          cat <<EOF > "$codex_home/config.toml"
-          approval_policy = "never"
-          model_provider = "nyxid"
-          model = "${model}"
-
-          [model_providers.nyxid]
-          name = "nyxid"
-          base_url = "${NYXID_BASE_URL}"
-          wire_api = "responses"
-          env_key = "NYXID_API_KEY"
-          EOF
-
-          cat <<'EOF' > /tmp/health-prompt.txt
-          You are the read-only live-health caretaker for the-omega-institute/trureturing-live (NyxID org: Omega Live Ops).
-          HARD BOUNDARIES:
-          - DO NOT modify repository files or run git commands that write.
-          - Inspect the deterministic probe JSON below and local repo files if any check failed.
-          - Your final response MUST strictly follow one of two formats:
-            1) If all deterministic probes passed and there is no anomaly, output ONLY this single line with nothing else:
-               HEALTHY
-            2) If there IS a concrete anomaly, output `ALERT` on line 1, followed by a concise actionable markdown diagnostic report (under 25 lines, zero secrets/usernames).
-          EOF
-          printf "\nDeterministic probe JSON:\n" >> /tmp/health-prompt.txt
-          cat /tmp/probe.json >> /tmp/health-prompt.txt
-          printf "\nOperator note: %s\n" "$AUDIT_NOTE" >> /tmp/health-prompt.txt
-
-          set +e
-          CODEX_HOME="$codex_home" codex exec \
-            --ephemeral \
-            --sandbox read-only \
-            --output-last-message /tmp/health-out.txt \
-            - < /tmp/health-prompt.txt
-          model_rc=$?
-          set -e
-          echo "model_rc=$model_rc" >> "$GITHUB_OUTPUT"
-
-      - name: Strictly evaluate combined deterministic + model verdict
-        id: evaluate
+        run: .build/release/observatory caretaker --kind health --phase diagnose
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.config.outputs.state == 'configured'
-        env:
-          MODEL_RC: ${{ steps.model.outputs.model_rc }}
-        run: |
-          set -euo pipefail
-          out=$(python3 scripts/caretaker_guard.py evaluate-health \
-            --probe /tmp/probe.json \
-            --model-output /tmp/health-out.txt \
-            --model-rc "${MODEL_RC:-1}" \
-            --out /tmp/health-verdict.json)
-          echo "$out"
-          verdict=$(echo "$out" | awk -F= '$1=="verdict"{print $2}')
-          model_status=$(echo "$out" | awk -F= '$1=="model_status"{print $2}')
-          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
-          echo "model_status=$model_status" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Live Health Caretaker Verdict: \`${verdict}\`"
-            echo "- Model status: \`${model_status}\`"
-            echo "- Candidate SHA: \`${GITHUB_SHA}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload health verdict artifact
-        if: steps.config.outputs.state == 'configured'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: live-health-verdict
           path: |
@@ -166,7 +68,6 @@ jobs:
             /tmp/health-verdict.json
           retention-days: 7
           if-no-files-found: error
-
   report:
     needs: diagnose
     if: always() && needs.diagnose.outputs.config_state == 'configured' && needs.diagnose.outputs.verdict != 'healthy'
@@ -176,66 +77,22 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: '3.12'
-
-      - name: Download health verdict artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+          toolchain: '1.95.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> .build
+      - run: sh tools/build-observatory.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: live-health-verdict
           path: /tmp/verdict-bundle
-
-      - name: File deduplicated health issue with github-event-v2 footer
+      - name: Report a deduplicated verdict in Rust
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          SHA: ${{ github.sha }}
-          VERDICT: ${{ needs.diagnose.outputs.verdict }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          data = json.loads(Path("/tmp/verdict-bundle/health-verdict.json").read_text(encoding="utf-8"))
-          Path("/tmp/health-report.md").write_text(data.get("report_markdown") or "Empty health report.", encoding="utf-8")
-          PY
-
-          open_issue=$(gh issue list --repo "$REPO" --state open --search "[live-health] in:title" --json number --jq '.[0].number // empty')
-          target="self"
-          if [ -n "$open_issue" ]; then
-            target="${REPO}#${open_issue}"
-          fi
-          event_state="progress"
-          if [ "$VERDICT" = "invalid_diagnosis" ]; then
-            event_state="failed"
-          fi
-          event_line=$(python3 scripts/format_agent_event.py \
-            --agent codex/live-ops/health \
-            --action issue \
-            --state "$event_state" \
-            --target "$target")
-
-          {
-            cat /tmp/health-report.md
-            printf "\n\nVerdict: \`%s\` · Commit: \`%s\` · Workflow run: https://github.com/%s/actions/runs/%s\n\n%s\n" \
-              "$VERDICT" "$SHA" "$REPO" "$RUN_ID" "$event_line"
-          } > /tmp/issue-body.md
-
-          if [ -n "$open_issue" ]; then
-            gh issue comment "$open_issue" --repo "$REPO" --body-file /tmp/issue-body.md
-          else
-            gh issue create --repo "$REPO" \
-              --title "[live-health] Automated observatory health alert" \
-              --body-file /tmp/issue-body.md
-          fi
-
-          if [ "$VERDICT" = "invalid_diagnosis" ]; then
-            echo "Failing job so invalid/incomplete model diagnosis is explicitly visible."
-            exit 1
-          fi
+        run: .build/release/observatory caretaker --kind health --phase report
