@@ -90,7 +90,7 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
     }
     json!({"schema":"live.reader-health.v1","state":if failures.is_empty(){"healthy"}else{"unresolved"},"observed_at":now.to_rfc3339(),"snapshot_age_seconds":snapshot_age,"reader_age_seconds":reader_age,"publication_sha":reader["publication_sha"],"incomplete_repositories":incomplete_repositories,"observer":reader["observer"],"failures":failures})
 }
-pub fn run(output: &std::path::Path) -> anyhow::Result<()> {
+pub fn inspect() -> anyhow::Result<Value> {
     use std::io::Read;
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
@@ -110,15 +110,25 @@ pub fn run(output: &std::path::Path) -> anyhow::Result<()> {
         );
         Ok(serde_json::from_slice(&bytes)?)
     };
-    let result = match (
-        read("https://live.trureturing.org/data/snapshot.json"),
-        read("https://trureturing-live-reader.vercel.app/api/live"),
-    ) {
-        (Ok(s), Ok(r)) => assess(&s, &r, Utc::now()),
-        _ => {
-            json!({"schema":"live.reader-health.v1","state":"unresolved","failures":["public_read_unavailable"]})
-        }
-    };
+    Ok(
+        match (
+            read("https://live.trureturing.org/data/snapshot.json"),
+            read("https://trureturing-live-reader.vercel.app/api/live"),
+        ) {
+            (Ok(s), Ok(r)) => {
+                let mut result = assess(&s, &r, Utc::now());
+                result["snapshot"] = json!({"collected_at":s["collected_at"],"repositories":crate::rows(&s["repositories"]).len(),"requests_used":s["requests_used"],"request_budget":s["request_budget"]});
+                result["reader_sources"] = json!({"total":crate::rows(&r["organization"]["sources"]).len(),"fresh":crate::rows(&r["organization"]["sources"]).iter().filter(|s| s["fresh"] == true).count()});
+                result
+            }
+            _ => {
+                json!({"schema":"live.reader-health.v1","state":"unresolved","failures":["public_read_unavailable"]})
+            }
+        },
+    )
+}
+pub fn run(output: &std::path::Path) -> anyhow::Result<()> {
+    let result = inspect()?;
     std::fs::write(output, serde_json::to_vec_pretty(&result)?)?;
     println!("{result}");
     anyhow::ensure!(
