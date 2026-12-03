@@ -2,6 +2,22 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
+pub fn incomplete_repositories(snapshot: &Value) -> Vec<Value> {
+    snapshot["repositories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|repo| {
+            repo["available"] != true
+                || !repo["errors"].as_array().is_some_and(Vec::is_empty)
+                || !repo["coverage"].as_object().is_some_and(|coverage| {
+                    !coverage.is_empty() && coverage.values().all(|v| v["unavailable"] != true)
+                })
+        })
+        .map(|repo| repo["full_name"].clone())
+        .collect()
+}
+
 pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
     let mut failures = Vec::new();
     let mut check = |ok: bool, code: &str| {
@@ -20,6 +36,8 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
             .is_some_and(|x| !x.is_empty()),
         "snapshot_repositories",
     );
+    let incomplete_repositories = incomplete_repositories(snapshot);
+    check(incomplete_repositories.is_empty(), "snapshot_source_errors");
     let age = |value: &Value| {
         value
             .as_str()
@@ -59,7 +77,18 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
         reader["errors"].as_array().is_some_and(|a| a.is_empty()),
         "reader_source_errors",
     );
-    json!({"schema":"live.reader-health.v1","state":if failures.is_empty(){"healthy"}else{"unresolved"},"observed_at":now.to_rfc3339(),"snapshot_age_seconds":snapshot_age,"reader_age_seconds":reader_age,"publication_sha":reader["publication_sha"],"failures":failures})
+    if let Some(observer) = reader.get("observer") {
+        check(
+            observer["retained_entities"]
+                .as_u64()
+                .zip(observer["entity_limit"].as_u64())
+                .is_some_and(|(used, limit)| {
+                    limit > 0 && used.saturating_mul(10) < limit.saturating_mul(9)
+                }),
+            "observer_capacity",
+        );
+    }
+    json!({"schema":"live.reader-health.v1","state":if failures.is_empty(){"healthy"}else{"unresolved"},"observed_at":now.to_rfc3339(),"snapshot_age_seconds":snapshot_age,"reader_age_seconds":reader_age,"publication_sha":reader["publication_sha"],"incomplete_repositories":incomplete_repositories,"observer":reader["observer"],"failures":failures})
 }
 pub fn run(output: &std::path::Path) -> anyhow::Result<()> {
     use std::io::Read;
@@ -104,7 +133,7 @@ mod tests {
     use super::*;
     fn fixtures() -> (Value, Value, DateTime<Utc>) {
         (
-            json!({"schema":"trureturing-live.v1","owner":"the-omega-institute","repositories":[{}],"collected_at":"2026-12-01T00:00:00Z"}),
+            json!({"schema":"trureturing-live.v1","owner":"the-omega-institute","repositories":[{"full_name":"the-omega-institute/trureturing","available":true,"errors":[],"coverage":{"issues":{"returned":2}}}],"collected_at":"2026-12-01T00:00:00Z"}),
             json!({"schema":"trureturing-live-stream.v1","observed_at":"2026-12-01T00:00:00Z","publication_sha":"a".repeat(40),"messages":[],"errors":[],"coverage":{"source":{}}}),
             "2026-12-01T00:01:00Z".parse().unwrap(),
         )
@@ -135,5 +164,29 @@ mod tests {
     fn current_public_sources_pass() {
         let (s, r, n) = fixtures();
         assert_eq!(assess(&s, &r, n)["state"], "healthy");
+    }
+    #[test]
+    fn fresh_snapshot_with_missing_sources_is_unhealthy() {
+        let (mut s, r, n) = fixtures();
+        s["repositories"][0]["errors"] = json!(["pulls: collection request budget reached"]);
+        let verdict = assess(&s, &r, n);
+        assert_eq!(verdict["state"], "unresolved");
+        assert!(crate::guard::validate_probe_payload("snapshot_json", &s, n).is_err());
+        assert_eq!(
+            verdict["incomplete_repositories"][0],
+            "the-omega-institute/trureturing"
+        );
+        s["repositories"][0]["errors"] = json!([]);
+        s["repositories"][0]["coverage"]["pulls"] = json!({"unavailable":true});
+        assert_eq!(assess(&s, &r, n)["state"], "unresolved");
+        assert!(crate::guard::validate_probe_payload("snapshot_json", &s, n).is_err());
+    }
+    #[test]
+    fn entity_pressure_is_visible_before_publication_stops() {
+        let (s, mut r, n) = fixtures();
+        r["observer"] = json!({"retained_entities":26999,"entity_limit":30000});
+        assert_eq!(assess(&s, &r, n)["state"], "healthy");
+        r["observer"]["retained_entities"] = 27000.into();
+        assert_eq!(assess(&s, &r, n)["failures"], json!(["observer_capacity"]));
     }
 }

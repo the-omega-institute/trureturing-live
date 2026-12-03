@@ -404,6 +404,6 @@
   ],
   "freshness_seconds": 180,
   "retention_seconds": 86400,
-  "max_entities": 10000,
+  "max_entities": 30000,
   "max_recent_events": 240
 }

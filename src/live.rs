@@ -19,6 +19,10 @@ use std::{
 };
 pub const REPOSITORY: &str = "the-omega-institute/trureturing-live";
 pub const BRANCH: &str = "live-data";
+const PUBLICATION_GRACE: Duration = Duration::from_secs(180);
+fn publication_stalled(elapsed: Duration, last_success: Option<Duration>) -> bool {
+    elapsed.saturating_sub(last_success.unwrap_or_default()) >= PUBLICATION_GRACE
+}
 pub fn excerpt(body: &str) -> String {
     let mut s = body.to_owned();
     for (p, replacement) in [
@@ -348,7 +352,7 @@ impl Observer {
             }
         }
         Ok((
-            json!({"schema":"trureturing-live-stream.v1","observed_at":view.observed_at,"interval_seconds":25,"messages":messages,"focus_runs":self.runs,"coverage":self.coverage,"organization":view,"truth_growth":self.growth,"errors":errors,"scope":"Public GitHub collaboration and source-bound organization observations. Runtime sessions require an explicitly authorized producer."}),
+            json!({"schema":"trureturing-live-stream.v1","observed_at":view.observed_at,"interval_seconds":25,"messages":messages,"focus_runs":self.runs,"coverage":self.coverage,"organization":view,"truth_growth":self.growth,"errors":errors,"observer":{"retained_entities":checkpoint.heads.len(),"entity_limit":self.config.max_entities},"scope":"Public GitHub collaboration and source-bound organization observations. Runtime sessions require an explicitly authorized producer."}),
             checkpoint,
         ))
     }
@@ -372,6 +376,7 @@ pub fn run(root: &Path, minutes: f64, once: bool, output: Option<&Path>) -> Resu
     observer.restore_checkpoint(&api, &state)?;
     let mut publisher = PointerPublisher::default();
     let started = Instant::now();
+    let mut last_success = None;
     loop {
         let tick = Instant::now();
         let result = (|| -> Result<()> {
@@ -389,12 +394,20 @@ pub fn run(root: &Path, minutes: f64, once: bool, output: Option<&Path>) -> Resu
             );
             Ok(())
         })();
-        if let Err(error) = result {
-            let message = error.to_string();
-            if once || message.contains("pointer") || message.contains("owned") {
-                return Err(error);
+        match result {
+            Ok(()) => last_success = Some(started.elapsed()),
+            Err(error) => {
+                let message = error.to_string();
+                if once
+                    || message.contains("pointer")
+                    || message.contains("owned")
+                    || message.contains("contract violation")
+                    || publication_stalled(started.elapsed(), last_success)
+                {
+                    return Err(error);
+                }
+                eprintln!("Observation retained after source/publication failure: {message}");
             }
-            eprintln!("Observation retained after source/publication failure: {message}");
         }
         if once || started.elapsed().as_secs_f64() + 25.0 >= minutes * 60.0 {
             break;
@@ -402,4 +415,21 @@ pub fn run(root: &Path, minutes: f64, once: bool, output: Option<&Path>) -> Resu
         std::thread::sleep(Duration::from_secs(25).saturating_sub(tick.elapsed()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeated_failures_cannot_leave_a_successful_observer_run() {
+        assert!(!publication_stalled(Duration::from_secs(179), None));
+        assert!(publication_stalled(Duration::from_secs(180), None));
+        let success = Some(Duration::from_secs(500));
+        assert!(!publication_stalled(Duration::from_secs(679), success));
+        assert!(publication_stalled(Duration::from_secs(680), success));
+        assert!(!publication_stalled(
+            Duration::from_secs(1000),
+            Some(Duration::from_secs(999))
+        ));
+    }
 }

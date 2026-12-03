@@ -69,9 +69,14 @@ fn run() -> Result<()> {
         Command::ReaderHealth { output } => trureturing_live::health::run(&output)?,
         Command::Collect { config, output } => {
             let config: Value = store::read_json(&config.unwrap_or(root.join("config.json")))?;
-            let api = GithubApi::new(trureturing_live::token(), 75, None)?;
-            let mut snapshot = collect::collect(&api, &config)?;
-            snapshot["requests_used"] = json!(api.requests());
+            let token = trureturing_live::token();
+            let discovery = GithubApi::new(token.clone(), 5, None)?;
+            let plan = collect::CollectionPlan::prepare(&discovery, &config)?;
+            let budget = plan.request_budget();
+            let api = GithubApi::new(token, budget, None)?;
+            let mut snapshot = plan.collect(&api)?;
+            snapshot["requests_used"] = json!(discovery.requests() + api.requests());
+            snapshot["request_budget"] = json!(discovery.requests() + budget);
             snapshot["publications"] = api
                 .public_bytes(
                     "https://www.trureturing.org/assets/publication-index.json",
