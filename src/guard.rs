@@ -15,6 +15,11 @@ use std::{
 };
 #[derive(Subcommand)]
 pub enum Commands {
+    #[command(hide = true)]
+    HealthSandboxProbe {
+        #[arg(long)]
+        marker: PathBuf,
+    },
     ProbeLive {
         #[arg(long, default_value_t = 0)]
         npm_rc: i32,
@@ -394,6 +399,11 @@ pub fn probe(npm: i32, rust: i32, js: i32) -> Result<Value> {
             }
         }
     }
+    let reader = crate::health::inspect()?;
+    if reader["state"] != "healthy" {
+        failures.push(json!({"check":"public_reader","category":"failed_source","detail":reader}));
+    }
+    checks["public_reader"] = reader;
     Ok(
         json!({"checked_at":now(),"all_passed":failures.is_empty(),"failures":failures,"checks":checks}),
     )
@@ -478,6 +488,9 @@ fn gh(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(command(dir, "gh", args)?)?)
 }
 fn run_model(root: &Path, prompt: &str, output: &Path, readonly: bool) -> Result<i32> {
+    if readonly {
+        verify_health_sandbox(root)?;
+    }
     let base = env("NYXID_BASE_URL");
     ensure!(
         base.starts_with("https://") && !env("NYXID_API_KEY").is_empty(),
@@ -523,6 +536,56 @@ fn run_model(root: &Path, prompt: &str, output: &Path, readonly: bool) -> Result
         .spawn()?;
     child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
     Ok(child.wait()?.code().unwrap_or(1))
+}
+fn verify_health_sandbox(root: &Path) -> Result<()> {
+    let directory = tempfile::Builder::new()
+        .prefix(".health-sandbox-")
+        .tempdir_in(root)?;
+    let marker = directory.path().join("read-check");
+    fs::write(&marker, "health sandbox read check")?;
+    let status = Command::new("codex")
+        .current_dir(root)
+        .args(["sandbox", "-c", "sandbox_mode=\"read-only\"", "--"])
+        .arg(std::env::current_exe()?)
+        .arg("--root")
+        .arg(root)
+        .arg("health-sandbox-probe")
+        .arg("--marker")
+        .arg(&marker)
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("NYXID_API_KEY")
+        .status()?;
+    ensure!(
+        status.success(),
+        "read-only diagnostic sandbox preflight failed"
+    );
+    Ok(())
+}
+fn health_sandbox_probe(marker: &Path) -> Result<()> {
+    ensure!(
+        fs::read_to_string(marker)? == "health sandbox read check",
+        "sandbox cannot read its workspace"
+    );
+    let denied_write = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(marker.with_file_name("denied-write"));
+    ensure!(
+        denied_write.is_err_and(|e| matches!(e.raw_os_error(), Some(1 | 13 | 30))),
+        "read-only sandbox allowed a workspace write"
+    );
+    let address = "203.0.113.1:9".parse()?;
+    let denied_network =
+        std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(1));
+    ensure!(
+        denied_network.is_err_and(|e| matches!(e.raw_os_error(), Some(1 | 13))),
+        "sandbox did not deny outbound network access"
+    );
+    println!(
+        "Read-only sandbox verified: workspace read succeeded; writes and outbound network denied"
+    );
+    Ok(())
 }
 fn checked_tests(root: &Path) -> Result<()> {
     command(root, "cargo", &["test", "--locked"])?;
@@ -839,6 +902,7 @@ Opened with the repository token: GitHub does not trigger PR CI from this token.
 }
 pub fn run(command: Commands, root: &Path) -> Result<()> {
     match command {
+        Commands::HealthSandboxProbe { marker } => health_sandbox_probe(&marker)?,
         Commands::ProbeLive {
             npm_rc,
             rust_rc,
@@ -905,4 +969,18 @@ pub fn run(command: Commands, root: &Path) -> Result<()> {
         } => caretaker(&kind, &phase, root, &target.canonicalize()?)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+
+    #[test]
+    fn a_writable_process_cannot_claim_read_only_sandbox_readiness() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("read-check");
+        fs::write(&marker, "health sandbox read check").unwrap();
+        let error = health_sandbox_probe(&marker).unwrap_err();
+        assert!(error.to_string().contains("allowed a workspace write"));
+    }
 }

@@ -165,6 +165,8 @@ Code: MIT. Source GitHub records retain their original authorship and repository
 
 The Live Health workflow also runs an hourly Rust public-reader check without a model key. It verifies the deployed snapshot and the actual continuous reader independently, including snapshot repository errors and unavailable coverage, the immutable publication SHA, stream source errors, observer capacity and a three-minute observation age. Incomplete repository names remain in the health verdict. Daily model diagnosis keeps its existing cadence; missing model configuration cannot skip these deterministic checks. The check is a command of the native observatory and shares its source and deployment identity.
 
+The model diagnosis receives the same current public-reader assessment, including inventory size, request budget, source freshness and observer capacity. Its Ubuntu job installs the distribution `bubblewrap` helper and loads the distribution's restricted AppArmor profile. Before any model request, Rust exercises the actual read-only sandbox and requires a successful workspace read, denied writes and denied outbound network access. A failed preflight produces an incomplete diagnosis without calling the model.
+
 The daily scheduled health run can request the existing scoped display repair.
 Rust admits only the original attempt on main, with actual unhealthy reader
 evidence or a completed anomaly diagnosis. Healthy, hourly, manual and rerun

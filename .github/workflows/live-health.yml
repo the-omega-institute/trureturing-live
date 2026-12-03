@@ -75,6 +75,15 @@ jobs:
       - name: Install model CLI transport
         if: steps.config.outputs.state == 'configured'
         run: npm install -g @openai/codex
+      - name: Prepare the distribution helper for the read-only diagnostic sandbox
+        if: steps.config.outputs.state == 'configured'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+          if [ ! -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          fi
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
       - name: Run probes and read-only diagnosis in Rust
         id: evaluate
         if: steps.config.outputs.state == 'configured'
