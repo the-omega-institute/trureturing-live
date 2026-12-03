@@ -273,3 +273,136 @@ fn public_recovery_rejects_foreign_sources_and_runtime_attribution() {
     checkpoint.recent = vec![event];
     assert!(validate_public_checkpoint(&config, &checkpoint).is_err());
 }
+
+#[test]
+fn growing_inventory_collects_every_repository_with_a_reserved_endpoint_budget() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Inventory {
+        calls: AtomicUsize,
+        limit: usize,
+    }
+    impl Api for Inventory {
+        fn get(&self, path: &str, _: &[(&str, String)]) -> Result<Reading> {
+            if self.calls.fetch_add(1, Ordering::Relaxed) >= self.limit {
+                return Err(Error::Source("collection request budget reached".into()));
+            }
+            let value = if path == "/orgs/org/repos" {
+                let mut names = vec![
+                    "trureturing".to_owned(),
+                    "trureturing-books".into(),
+                    "trureturing-requests".into(),
+                ];
+                names.extend((0..21).map(|i| format!("trureturing-project-{i:02}")));
+                json!(names.iter().map(|name| json!({"name":name,"private":false,"visibility":"public","open_issues_count":1})).collect::<Vec<_>>())
+            } else if path.ends_with("/actions/runs") {
+                json!({"workflow_runs":[{"id":1,"status":"in_progress"}],"total_count":1})
+            } else if path.ends_with("/issues") {
+                json!(
+                    (1..=4)
+                        .map(|number| {
+                            let mut row = issue();
+                            row["number"] = number.into();
+                            row
+                        })
+                        .collect::<Vec<_>>()
+                )
+            } else if path.ends_with("/comments") {
+                json!([])
+            } else if path.ends_with("/pulls") {
+                json!([issue()])
+            } else {
+                panic!("unexpected path {path}");
+            };
+            Ok(Reading { value, next: false })
+        }
+    }
+    let config = json!({"owner":"org","discovery":{"prefixes":["trureturing"]}});
+    let discovery = Inventory {
+        calls: AtomicUsize::new(0),
+        limit: 5,
+    };
+    let plan = collect::CollectionPlan::prepare(&discovery, &config).unwrap();
+    let api = Inventory {
+        calls: AtomicUsize::new(0),
+        limit: plan.request_budget(),
+    };
+    assert!(api.limit > 75);
+    let snapshot = plan.collect(&api).unwrap();
+    let repos = snapshot["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 24);
+    for repo in repos {
+        assert_eq!(repo["available"], true);
+        assert_eq!(repo["errors"], json!([]), "{}", repo["full_name"]);
+        assert!(!repo["tasks"].as_array().unwrap().is_empty());
+    }
+    assert_eq!(api.calls.load(Ordering::Relaxed), api.limit);
+    assert_eq!(discovery.calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn production_capacity_accepts_the_next_event_after_ten_thousand_retained_heads() {
+    use live_harness::{model::*, reduce};
+    let config: Config = serde_json::from_str(include_str!("../organization.json")).unwrap();
+    let at = chrono::Utc::now();
+    let event = |i: usize| Event {
+        schema: EVENT_SCHEMA.into(),
+        id: format!("issue-{i}"),
+        source: "core-questions".into(),
+        subject: i.to_string(),
+        generation: 1,
+        sequence: 1,
+        at,
+        kind: ActivityKind::Task,
+        status: Status::Open,
+        label: "A public research question".into(),
+        actor: None,
+        url: Some(format!(
+            "https://github.com/the-omega-institute/trureturing/issues/{i}"
+        )),
+        task: None,
+        references: vec![],
+    };
+    let previous = Checkpoint {
+        schema: STATE_SCHEMA.into(),
+        organization: config.organization.id.clone(),
+        as_of: at,
+        bindings: Default::default(),
+        heads: (1..=10000)
+            .map(|i| {
+                (
+                    format!("core-questions:{i}"),
+                    Head {
+                        event: event(i),
+                        confirmed_at: at,
+                    },
+                )
+            })
+            .collect(),
+        sources: [(
+            "core-questions".into(),
+            SourceCheckpoint {
+                observed_at: at,
+                cursor: 0,
+                complete: false,
+            },
+        )]
+        .into(),
+        recent: vec![],
+    };
+    let ingest = Ingest {
+        as_of: at,
+        batches: vec![Batch {
+            source: "core-questions".into(),
+            observed_at: at,
+            cursor: None,
+            complete: false,
+            events: vec![event(10001)],
+        }],
+    };
+    let mut former = config.clone();
+    former.max_entities = 10000;
+    assert!(reduce(&former, Some(&previous), &ingest).is_err());
+    let next = reduce(&config, Some(&previous), &ingest).unwrap();
+    assert_eq!(next.heads.len(), 10001);
+    live_harness::publication::validate_public_checkpoint(&config, &next).unwrap();
+}

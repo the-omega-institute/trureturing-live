@@ -286,67 +286,118 @@ pub fn discover(api: &impl Api, config: &Value) -> Result<(Vec<Value>, BTreeMap<
     let specs=names.into_iter().map(|name|rows(&config["repositories"]).iter().find(|s|s["name"]==name.as_str()).cloned().unwrap_or_else(||json!({"name":name,"label":name.trim_start_matches("trureturing-").replace('-'," "),"short":"REPOSITORY","description":meta[name]["description"].as_str().unwrap_or("Public workflows, research and deliveries")}))).collect();
     Ok((specs, meta))
 }
-pub fn collect(api: &impl Api, config: &Value) -> Result<Value> {
-    let owner = text(&config["owner"]);
-    ensure!(
-        Regex::new(r"^[\w-]+$")?.is_match(owner),
-        "invalid repository owner"
-    );
-    let (specs, meta) = if config["discovery"].is_object() {
-        discover(api, config)?
-    } else {
-        (rows(&config["repositories"]).to_vec(), BTreeMap::new())
-    };
-    let name_pattern = Regex::new(r"^[\w.-]+$")?;
-    for spec in &specs {
+pub struct CollectionPlan {
+    config: Value,
+    specs: Vec<Value>,
+    metadata: BTreeMap<String, Value>,
+}
+impl CollectionPlan {
+    pub fn prepare(api: &impl Api, config: &Value) -> Result<Self> {
+        let owner = text(&config["owner"]);
         ensure!(
-            name_pattern.is_match(text(&spec["name"])),
-            "invalid repository name"
+            Regex::new(r"^[\w-]+$")?.is_match(owner),
+            "invalid repository owner"
         );
-    }
-    // One shared queue preserves discovery priority: Core and Books start first.
-    let queue = std::sync::Mutex::new(std::collections::VecDeque::from_iter(
-        specs.iter().enumerate(),
-    ));
-    let mut repos = std::thread::scope(|scope| {
-        let mut workers = vec![];
-        for _ in 0..4 {
-            let meta = &meta;
-            let queue = &queue;
-            workers.push(scope.spawn(move || {
-                let mut result = vec![];
-                loop {
-                    let item = queue.lock().unwrap().pop_front();
-                    let Some((index, spec)) = item else {
-                        break;
-                    };
-                    result.push((
-                        index,
-                        collect_repository(api, owner, spec, meta.get(text(&spec["name"]))),
-                    ));
-                }
-                result
-            }));
+        let (specs, meta) = if config["discovery"].is_object() {
+            discover(api, config)?
+        } else {
+            (rows(&config["repositories"]).to_vec(), BTreeMap::new())
+        };
+        let name_pattern = Regex::new(r"^[\w.-]+$")?;
+        ensure!(
+            specs.len() <= 500,
+            "public repository inventory exceeds bound"
+        );
+        for spec in &specs {
+            ensure!(
+                name_pattern.is_match(text(&spec["name"])),
+                "invalid repository name"
+            );
         }
-        workers
-            .into_iter()
-            .map(|w| {
-                w.join()
-                    .map_err(|_| anyhow::anyhow!("inventory worker failed"))
-            })
-            .collect::<Result<Vec<_>>>()
-    })
-    .map(|v| v.into_iter().flatten().collect::<Vec<_>>())?;
-    repos.sort_by_key(|(index, _)| *index);
-    let repos: Vec<_> = repos.into_iter().map(|(_, repo)| repo).collect();
-    if !repos.iter().any(|r| {
-        r["available"] == true && (!rows(&r["runs"]).is_empty() || !rows(&r["tasks"]).is_empty())
-    }) {
-        bail!("no usable public source data; retain existing publication");
+        Ok(Self {
+            config: config.clone(),
+            specs,
+            metadata: meta,
+        })
     }
-    Ok(
-        json!({"schema":"trureturing-live.v1","collected_at":now(),"refresh_interval_seconds":config["refresh_interval_seconds"],"owner":owner,"repositories":repos,"discovery":config["discovery"],"scope":"Public GitHub inventory. Tasks, runs and comments are bounded samples. Workflow success is an execution result, not mathematical attestation. No private session source is connected."}),
-    )
+    /// Reserve every bounded endpoint, including optional comment reads, before
+    /// workers start. Discovery uses its own five-request transport budget.
+    pub fn request_budget(&self) -> usize {
+        self.specs
+            .iter()
+            .map(|spec| {
+                let name = text(&spec["name"]);
+                let metadata = self.metadata.get(name);
+                let run_reads = if ["trureturing", "trureturing-books"].contains(&name) {
+                    4
+                } else {
+                    2
+                };
+                let comment_reads = match name {
+                    "trureturing" => 2,
+                    "trureturing-requests" => 4,
+                    _ => 0,
+                };
+                usize::from(metadata.is_none())
+                    + run_reads
+                    + 1 // Recently updated issues.
+                    + usize::from(metadata.is_none_or(|m| m["open_issues_count"] != 0))
+                    + comment_reads
+            })
+            .sum()
+    }
+    pub fn collect(&self, api: &impl Api) -> Result<Value> {
+        let config = &self.config;
+        let owner = text(&config["owner"]);
+        let specs = &self.specs;
+        let meta = &self.metadata;
+        // One shared queue preserves discovery priority: Core and Books start first.
+        let queue = std::sync::Mutex::new(std::collections::VecDeque::from_iter(
+            specs.iter().enumerate(),
+        ));
+        let mut repos = std::thread::scope(|scope| {
+            let mut workers = vec![];
+            for _ in 0..4 {
+                let queue = &queue;
+                workers.push(scope.spawn(move || {
+                    let mut result = vec![];
+                    loop {
+                        let item = queue.lock().unwrap().pop_front();
+                        let Some((index, spec)) = item else {
+                            break;
+                        };
+                        result.push((
+                            index,
+                            collect_repository(api, owner, spec, meta.get(text(&spec["name"]))),
+                        ));
+                    }
+                    result
+                }));
+            }
+            workers
+                .into_iter()
+                .map(|w| {
+                    w.join()
+                        .map_err(|_| anyhow::anyhow!("inventory worker failed"))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .map(|v| v.into_iter().flatten().collect::<Vec<_>>())?;
+        repos.sort_by_key(|(index, _)| *index);
+        let repos: Vec<_> = repos.into_iter().map(|(_, repo)| repo).collect();
+        if !repos.iter().any(|r| {
+            r["available"] == true
+                && (!rows(&r["runs"]).is_empty() || !rows(&r["tasks"]).is_empty())
+        }) {
+            bail!("no usable public source data; retain existing publication");
+        }
+        Ok(
+            json!({"schema":"trureturing-live.v1","collected_at":now(),"refresh_interval_seconds":config["refresh_interval_seconds"],"owner":owner,"repositories":repos,"discovery":config["discovery"],"scope":"Public GitHub inventory. Tasks, runs and comments are bounded samples. Workflow success is an execution result, not mathematical attestation. No private session source is connected."}),
+        )
+    }
+}
+pub fn collect(api: &impl Api, config: &Value) -> Result<Value> {
+    CollectionPlan::prepare(api, config)?.collect(api)
 }
 pub fn mention_names(body: &str) -> Vec<String> {
     let rx = Regex::new(r"(?:^|[^\w/])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?:$|[^\w.])").unwrap();

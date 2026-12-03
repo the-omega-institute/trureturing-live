@@ -133,7 +133,7 @@ The frontend checks the panorama snapshot every 60 seconds, polls the live organ
 
 ## Automatic observation and publication
 
-`.github/workflows/pages.yml` deploys on `main` pushes, manual dispatch, and a two-hour fallback schedule (`17 */2 * * *`), guarded by a 10/hour Pages deployment rate gate (`observatory pages-rate-gate`). It reads public GitHub records with the job's short-lived `GITHUB_TOKEN`, syncs the Truth DAG nebula snapshot, and publishes the static site to GitHub Pages. It does not place credentials in browser code or require access to private source repositories. The collector caps each collection at 75 logical API requests (one bounded retry for transient transport/server errors).
+`.github/workflows/pages.yml` deploys on `main` pushes, manual dispatch, and a two-hour fallback schedule (`17 */2 * * *`), guarded by a 10/hour Pages deployment rate gate (`observatory pages-rate-gate`). It reads public GitHub records with the job's short-lived `GITHUB_TOKEN`, syncs the Truth DAG nebula snapshot, and publishes the static site to GitHub Pages. It does not place credentials in browser code or require access to private source repositories. Discovery is bounded by five API requests and 500 repositories. Before collection, Rust calculates a separate request budget covering every repository's bounded endpoints, including optional comment reads. The snapshot records both `requests_used` and `request_budget`; transient transport/server errors retain the existing single retry.
 
 Pages uses `build_type: workflow` and the custom domain in `site/CNAME`. The existing Cloudflare route for `live.trureturing.org` reaches GitHub Pages; for a new hostname, point a CNAME to `the-omega-institute.github.io` before attaching the Pages custom domain and HTTPS.
 
@@ -146,6 +146,8 @@ Pages uses `build_type: workflow` and the custom domain in `site/CNAME`. The exi
 - Secondary ecosystem repository sources: **180s** cadence.
 
 Conditional ETag (`304 Not Modified`) requests reuse source-confirmed unchanged results without consuming primary API quota. The existing public discussion view consumes this same reader cache without a second set of API calls. Individual source times, coverage, and failures remain in the structured view. Runner startup, API failures, and worker handover can introduce brief gaps.
+
+The deployment retains up to 30,000 entity heads over its existing 24-hour retention window. The public stream's `observer` field reports retained entities and the configured limit; health checks flag capacity at 90%. A rejected contract stops the observer immediately, and repeated source/publication failures stop it after three minutes without a successful publication, so a worker that cannot publish does not spend its entire lifetime reporting success.
 
 The observer writes `live.json` to the **machine-owned `live-data` branch** using the job's short-lived repository token. This is a current-state pointer: each publication replaces its orphan commit rather than growing Git history with telemetry. The publisher checks the ownership marker and expected head and refuses to replace human work or a changed pointer. Do not use this branch for source work. `live.json` includes an `organization` field with the `ai-org.live.v1` public view. A separate `organization-checkpoint.json` preserves only already-public GitHub recovery metadata between workers (runtime registrations and runtime records are rejected before publication). The native HTTP cache stays on the runner and is never published.
 
@@ -161,7 +163,7 @@ The foundation's `report` command supports owner-approved independent sessions, 
 
 Code: MIT. Source GitHub records retain their original authorship and repository identity.
 
-The Live Health workflow also runs an hourly Rust public-reader check without a model key. It verifies the deployed snapshot and the actual continuous reader independently, including the immutable publication SHA, source errors and a three-minute observation age. Daily model diagnosis keeps its existing cadence; missing model configuration cannot skip these deterministic checks. The check is a command of the native observatory and shares its source and deployment identity.
+The Live Health workflow also runs an hourly Rust public-reader check without a model key. It verifies the deployed snapshot and the actual continuous reader independently, including snapshot repository errors and unavailable coverage, the immutable publication SHA, stream source errors, observer capacity and a three-minute observation age. Incomplete repository names remain in the health verdict. Daily model diagnosis keeps its existing cadence; missing model configuration cannot skip these deterministic checks. The check is a command of the native observatory and shares its source and deployment identity.
 
 The daily scheduled health run can request the existing scoped display repair.
 Rust admits only the original attempt on main, with actual unhealthy reader
