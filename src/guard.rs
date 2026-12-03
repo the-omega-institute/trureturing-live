@@ -411,6 +411,10 @@ pub fn validate_probe_payload(
                     && !rows(&v["repositories"]).is_empty(),
                 "invalid snapshot identity/inventory"
             );
+            ensure!(
+                crate::health::incomplete_repositories(v).is_empty(),
+                "snapshot has incomplete repository reads"
+            );
             let stamp = chrono::DateTime::parse_from_rfc3339(text(&v["collected_at"]))?;
             ensure!(
                 at.timestamp() - stamp.timestamp() <= 21600,

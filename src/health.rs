@@ -2,6 +2,22 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
+pub fn incomplete_repositories(snapshot: &Value) -> Vec<Value> {
+    snapshot["repositories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|repo| {
+            repo["available"] != true
+                || !repo["errors"].as_array().is_some_and(Vec::is_empty)
+                || !repo["coverage"].as_object().is_some_and(|coverage| {
+                    !coverage.is_empty() && coverage.values().all(|v| v["unavailable"] != true)
+                })
+        })
+        .map(|repo| repo["full_name"].clone())
+        .collect()
+}
+
 pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
     let mut failures = Vec::new();
     let mut check = |ok: bool, code: &str| {
@@ -20,19 +36,7 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
             .is_some_and(|x| !x.is_empty()),
         "snapshot_repositories",
     );
-    let incomplete_repositories: Vec<_> = snapshot["repositories"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|repo| {
-            repo["available"] != true
-                || !repo["errors"].as_array().is_some_and(Vec::is_empty)
-                || !repo["coverage"].as_object().is_some_and(|coverage| {
-                    !coverage.is_empty() && coverage.values().all(|v| v["unavailable"] != true)
-                })
-        })
-        .map(|repo| repo["full_name"].clone())
-        .collect();
+    let incomplete_repositories = incomplete_repositories(snapshot);
     check(incomplete_repositories.is_empty(), "snapshot_source_errors");
     let age = |value: &Value| {
         value
@@ -167,6 +171,7 @@ mod tests {
         s["repositories"][0]["errors"] = json!(["pulls: collection request budget reached"]);
         let verdict = assess(&s, &r, n);
         assert_eq!(verdict["state"], "unresolved");
+        assert!(crate::guard::validate_probe_payload("snapshot_json", &s, n).is_err());
         assert_eq!(
             verdict["incomplete_repositories"][0],
             "the-omega-institute/trureturing"
@@ -174,6 +179,7 @@ mod tests {
         s["repositories"][0]["errors"] = json!([]);
         s["repositories"][0]["coverage"]["pulls"] = json!({"unavailable":true});
         assert_eq!(assess(&s, &r, n)["state"], "unresolved");
+        assert!(crate::guard::validate_probe_payload("snapshot_json", &s, n).is_err());
     }
     #[test]
     fn entity_pressure_is_visible_before_publication_stops() {
