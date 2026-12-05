@@ -55,16 +55,9 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
     );
     let reader_age = age(&reader["observed_at"]);
     check(
-        reader_age.is_some_and(|a| (-300..=180).contains(&a)),
+        // Observer heartbeat plus GitHub's raw CDN cache, as the page allows.
+        reader_age.is_some_and(|a| (-300..=600).contains(&a)),
         "reader_freshness",
-    );
-    check(
-        reader["publication_sha"].as_str().is_some_and(|s| {
-            s.len() == 40
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }),
-        "reader_publication_identity",
     );
     check(reader["messages"].is_array(), "reader_messages");
     check(
@@ -88,7 +81,7 @@ pub fn assess(snapshot: &Value, reader: &Value, now: DateTime<Utc>) -> Value {
             "observer_capacity",
         );
     }
-    json!({"schema":"live.reader-health.v1","state":if failures.is_empty(){"healthy"}else{"unresolved"},"observed_at":now.to_rfc3339(),"snapshot_age_seconds":snapshot_age,"reader_age_seconds":reader_age,"publication_sha":reader["publication_sha"],"incomplete_repositories":incomplete_repositories,"observer":reader["observer"],"failures":failures})
+    json!({"schema":"live.reader-health.v1","state":if failures.is_empty(){"healthy"}else{"unresolved"},"observed_at":now.to_rfc3339(),"snapshot_age_seconds":snapshot_age,"reader_age_seconds":reader_age,"incomplete_repositories":incomplete_repositories,"observer":reader["observer"],"failures":failures})
 }
 pub fn inspect() -> anyhow::Result<Value> {
     use std::io::Read;
@@ -113,7 +106,7 @@ pub fn inspect() -> anyhow::Result<Value> {
     Ok(
         match (
             read("https://live.trureturing.org/data/snapshot.json"),
-            read("https://trureturing-live-reader.vercel.app/api/live"),
+            read(crate::reader::PUBLIC_LIVE),
         ) {
             (Ok(s), Ok(r)) => {
                 let mut result = assess(&s, &r, Utc::now());
@@ -144,7 +137,7 @@ mod tests {
     fn fixtures() -> (Value, Value, DateTime<Utc>) {
         (
             json!({"schema":"trureturing-live.v1","owner":"the-omega-institute","repositories":[{"full_name":"the-omega-institute/trureturing","available":true,"errors":[],"coverage":{"issues":{"returned":2}}}],"collected_at":"2026-12-01T00:00:00Z"}),
-            json!({"schema":"trureturing-live-stream.v1","observed_at":"2026-12-01T00:00:00Z","publication_sha":"a".repeat(40),"messages":[],"errors":[],"coverage":{"source":{}}}),
+            json!({"schema":"trureturing-live-stream.v1","observed_at":"2026-12-01T00:00:00Z","messages":[],"errors":[],"coverage":{"source":{}}}),
             "2026-12-01T00:01:00Z".parse().unwrap(),
         )
     }
@@ -155,12 +148,17 @@ mod tests {
         assert_eq!(assess(&s, &r, n)["state"], "unresolved");
     }
     #[test]
-    fn missing_publication_or_source_failure_is_unresolved() {
+    fn source_failure_is_unresolved() {
         let (s, mut r, n) = fixtures();
-        r["publication_sha"] = Value::Null;
-        assert_eq!(assess(&s, &r, n)["state"], "unresolved");
-        r["publication_sha"] = "a".repeat(40).into();
         r["errors"] = json!([{"source":"unavailable"}]);
+        assert_eq!(assess(&s, &r, n)["state"], "unresolved");
+    }
+    #[test]
+    fn github_raw_cache_delay_within_ten_minutes_passes() {
+        let (s, mut r, n) = fixtures();
+        r["observed_at"] = "2026-11-30T23:52:00Z".into();
+        assert_eq!(assess(&s, &r, n)["state"], "healthy");
+        r["observed_at"] = "2026-11-30T23:50:00Z".into();
         assert_eq!(assess(&s, &r, n)["state"], "unresolved");
     }
     #[test]
