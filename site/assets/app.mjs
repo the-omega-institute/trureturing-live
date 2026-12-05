@@ -27,9 +27,12 @@ const langExecLabel = exec => (isEn() ? tr(`exec_${exec}`, execution[exec] || 'R
 const englishText = (value, fallback = '') => /\p{Script=Han}/u.test(String(value || '')) ? fallback : String(value || fallback);
 const editorialCopy = record => isEn() ? record?.en : (record?.zh || record);
 const ns = 'http://www.w3.org/2000/svg';
-const liveURL = 'https://trureturing-live-reader.vercel.app/api/live';
-// Same observation the reader relays, read directly when the reader is unavailable.
-const liveFallbackURL = 'https://raw.githubusercontent.com/the-omega-institute/trureturing-live/live-data/live.json';
+// The observer commits live.json to the live-data branch; GitHub serves it
+// with CORS and an ETag, refreshed by its CDN within about five minutes.
+const liveURL = 'https://raw.githubusercontent.com/the-omega-institute/trureturing-live/live-data/live.json';
+// Allow for the observer heartbeat plus GitHub's raw CDN cache before an
+// observation counts as delayed.
+const LIVE_STALE_MS = 600000;
 const cacheKey = 'trureturing-live.hive.content.v7';
 const streamCacheKey = 'trureturing-live.stream.v1';
 const themeKey = 'trureturing-live.theme.v2';
@@ -298,7 +301,7 @@ const key = ref => ref ? `${ref.repository}#${ref.number}` : '';
 const shortRepo = repo => String(repo || '').split('/').at(-1) || '';
 const editorialKey = ref => ref ? `${shortRepo(ref.repository)}#${ref.number}` : '';
 const eventKey = a => `${a.id}/${a.status}/${a.at}`;
-const isStale = () => !view() || Date.now() - timestamp(view().observed_at) > 180000;
+const isStale = () => !view() || Date.now() - timestamp(view().observed_at) > LIVE_STALE_MS;
 const fresh = a => Boolean(a.fresh && !isStale());
 const active = a => fresh(a) && ['working', 'waiting'].includes(a.status) && ['automation', 'session'].includes(a.kind);
 const sourceLabel = a => translateSourceLabel(view()?.sources.find(s => s.id === a.source)?.label);
@@ -3149,15 +3152,10 @@ async function refreshSnapshot() {
 }
 
 async function fetchLiveStream() {
-  for (const url of [liveURL, liveFallbackURL]) {
-    try {
-      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(18000) });
-      if (!response.ok) continue;
-      const data = await response.json();
-      if (validStream(data)) return data;
-    } catch {}
-  }
-  throw new Error('unavailable');
+  // no-cache revalidates with the ETag, so unchanged polls are a small 304.
+  const response = await fetch(liveURL, { cache: 'no-cache', signal: AbortSignal.timeout(18000) });
+  if (!response.ok) throw new Error('unavailable');
+  return response.json();
 }
 
 async function refreshLive() {

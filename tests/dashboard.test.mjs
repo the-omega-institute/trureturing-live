@@ -53,7 +53,7 @@ async function boot(options={}){
     if(u.includes('conjectures.json')){
       return responses.conjectures?{ok:true,json:async()=>structuredClone(responses.conjectures)}:{ok:false,json:async()=>({})};
     }
-    return {ok:true,json:async()=>structuredClone(u.includes('/api/live')?responses.live:responses.snapshot)};
+    return {ok:true,json:async()=>structuredClone(u.endsWith('/live-data/live.json')?responses.live:responses.snapshot)};
   };
   win.setInterval=(callback,ms)=>{intervals.set(ms,callback);return ms;};
   win.eval(script);await settle();
@@ -191,7 +191,7 @@ test('stale observations lose live execution claims; failed and older refreshes 
     responses.offline=true;await tick(8000);
     assert.equal(doc.querySelectorAll('.question-card').length,2);
   }finally{dom.window.close();}
-  const data=live();data.organization.observed_at=new Date(Date.now()-600000).toISOString();
+  const data=live();data.organization.observed_at=new Date(Date.now()-900000).toISOString();
   const stale=await boot({live:data});try{
     assert.match(stale.doc.querySelector('#connection').textContent,/等待新的现场更新/);
     assert.match(stale.doc.querySelector('#institute-metrics').textContent,/—项自动化/);

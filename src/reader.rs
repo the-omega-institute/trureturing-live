@@ -7,6 +7,9 @@ use std::sync::{LazyLock, Mutex};
 static COMMIT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"Grit::Commit/([a-f0-9]{40})(?:[^a-f0-9]|$)").unwrap());
 static CACHE: Mutex<Option<(String, Value)>> = Mutex::new(None);
+/// The branch URL the public page polls (GitHub raw, CORS-enabled, CDN cached).
+pub const PUBLIC_LIVE: &str =
+    "https://raw.githubusercontent.com/the-omega-institute/trureturing-live/live-data/live.json";
 pub const FEED: &str =
     "https://github.com/the-omega-institute/trureturing-live/commits/live-data.atom";
 pub fn publication_sha(atom: &str) -> Result<String> {
