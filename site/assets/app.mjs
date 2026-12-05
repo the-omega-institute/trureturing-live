@@ -28,6 +28,8 @@ const englishText = (value, fallback = '') => /\p{Script=Han}/u.test(String(valu
 const editorialCopy = record => isEn() ? record?.en : (record?.zh || record);
 const ns = 'http://www.w3.org/2000/svg';
 const liveURL = 'https://trureturing-live-reader.vercel.app/api/live';
+// Same observation the reader relays, read directly when the reader is unavailable.
+const liveFallbackURL = 'https://raw.githubusercontent.com/the-omega-institute/trureturing-live/live-data/live.json';
 const cacheKey = 'trureturing-live.hive.content.v7';
 const streamCacheKey = 'trureturing-live.stream.v1';
 const themeKey = 'trureturing-live.theme.v2';
@@ -3146,17 +3148,24 @@ async function refreshSnapshot() {
   }
 }
 
+async function fetchLiveStream() {
+  for (const url of [liveURL, liveFallbackURL]) {
+    try {
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(18000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      if (validStream(data)) return data;
+    } catch {}
+  }
+  throw new Error('unavailable');
+}
+
 async function refreshLive() {
   if (state.liveBusy) return;
   state.liveBusy = true;
   state.lastLiveFetchAt = Date.now();
   try {
-    const response = await fetch(liveURL, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(18000)
-    });
-    if (!response.ok) throw new Error('unavailable');
-    const data = await response.json();
+    const data = await fetchLiveStream();
     if (!validStream(data) || (state.stream && timestamp(data.organization.observed_at) < timestamp(view().observed_at))) return;
     const changed = state.stream?.organization.observed_at !== data.organization.observed_at;
     const growthChanged = data.truth_growth?.head && data.truth_growth.head !== state.stream?.truth_growth?.head
@@ -7863,7 +7872,10 @@ function drawHolo3DFrame(dt = 0.016) {
       holoCam.gl.syncFullAtlas(truthAtlasFull.data, themeIdx);
     }
     stepGalaxyGather(gatherPlan, fly, state.layer === 'galaxy' && !introCinema.active);
-    const glEntities = departments().map(d => {
+    // The station geometry is static; live data only animates it. Keep every
+    // department on screen even before (or without) a live observation.
+    const stationDepartments = departments().length ? departments() : Object.keys(holoWorld).map(id => ({ id }));
+    const glEntities = stationDepartments.map(d => {
       const cfg = holoWorld[d.id] || { x: 0, y: 0, z: 0, r: 0.7, baseH: 1.2, order: 0, hex: [116, 224, 244] };
       return {
         id: d.id,
