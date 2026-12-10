@@ -2387,13 +2387,18 @@
       const key = crew + ':' + docked;
       if (this.vesselKey === key || !this.geo?.solid) return this.vesselMesh;
       const model = Lean4HumanFrontier.vessel(crew, docked);
-      for (const mesh of [this.vesselMesh?.hull, this.vesselMesh?.light]) {
+      const old = this.vesselMesh;
+      for (const mesh of old ? [old.hull, old.light, ...old.bands.flatMap(band => [band.faces, band.berths])] : []) {
         if (!mesh) continue;
         this.gl.deleteBuffer(mesh.vbo);
         this.gl.deleteBuffer(mesh.ebo);
       }
       this.vesselKey = key;
-      this.vesselMesh = { hull: this.geo.solid(model.hull), light: this.geo.solid(model.light), nose: model.nose, dock: model.dock };
+      this.vesselMesh = {
+        hull: this.geo.solid(model.hull), light: this.geo.solid(model.light),
+        bands: model.bands.map(band => ({ faces: this.geo.solid(band.faces), berths: band.berths.length ? this.geo.solid(band.berths) : null })),
+        nose: model.nose, dock: model.dock
+      };
       return this.vesselMesh;
     }
 
@@ -2752,9 +2757,18 @@
             this.drawMesh(this.geo.towerLight, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
           }
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
-            this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.spin, vessel.scale);
-            this.drawMesh(this.vesselMesh.hull, this.modelMat, hull, 0.75, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.62, vessel.alpha, 99.0);
-            this.drawMesh(this.vesselMesh.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, vessel.alpha, 99.0);
+            const ship = this.vesselMesh;
+            const edge = isLight ? 0.40 : 0.55;
+            this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.spin * 0.12, vessel.scale);
+            this.drawMesh(ship.hull, this.modelMat, hull, 0.75, 1.0, themeIdx, tAnim, edge, vessel.alpha, 99.0);
+            this.drawMesh(ship.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, vessel.alpha, 99.0);
+            // The yang band in the station's cyan, the yin band in its violet, turning against each other.
+            ship.bands.forEach((band, i) => {
+              const tint = isMatrix ? hull : (isLight ? (i ? [0.34, 0.28, 0.62] : [0.10, 0.44, 0.50]) : (i ? this.geo.tints.violet : this.geo.tints.cyan));
+              this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.spin * (i ? -0.7 : 1), vessel.scale);
+              this.drawMesh(band.faces, this.modelMat, tint, 0.85, 1.0, themeIdx, tAnim, edge * 0.7, vessel.alpha, 99.0);
+              if (band.berths) this.drawMesh(band.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, vessel.alpha, 99.0);
+            });
           }
           for (const c of craft) {
             this.aimMatrix(this.modelMat, c.pos, c.dir, c.spin, c.scale);
