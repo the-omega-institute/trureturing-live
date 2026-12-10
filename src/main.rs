@@ -6,7 +6,7 @@ use live_harness::{
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use trureturing_live::{collect, guard, live, nebula, rows};
+use trureturing_live::{collect, guard, lean4human, live, nebula, rows};
 #[derive(Parser)]
 #[command(
     version,
@@ -43,6 +43,10 @@ enum Command {
         output: Option<PathBuf>,
     },
     SyncTruthNebula {
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    SyncLean4human {
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -104,6 +108,9 @@ fn run() -> Result<()> {
         } => live::run(&root, minutes, once, output.as_deref())?,
         Command::SyncTruthNebula { output } => {
             nebula::sync(&output.unwrap_or(root.join("site/data")))?
+        }
+        Command::SyncLean4human { output } => {
+            lean4human::sync(&output.unwrap_or(root.join("site/data")))?
         }
         Command::ProjectAtlas { input, output } => {
             let input: Value = store::read_json(&input)?;

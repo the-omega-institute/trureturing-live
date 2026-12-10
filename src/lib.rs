@@ -1,5 +1,6 @@
 pub mod collect;
 pub mod guard;
+pub mod lean4human;
 pub mod live;
 pub mod nebula;
 pub mod reader;

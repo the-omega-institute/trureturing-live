@@ -1408,6 +1408,22 @@
     shuttle.addBox(0, 0, 0, 0.14, 0.025, 0.14, 2, 0);
     g.shuttle = shuttle.build(gl, 16);
 
+    // Lean4Human launch tower and discoverer craft. The mothership is built by setVesselCrew.
+    if (typeof Lean4HumanFrontier !== 'undefined') {
+      const solid = faces => {
+        const mesh = new MeshBuilder();
+        for (const [points, material] of faces) mesh.addPolygon(points, material);
+        return mesh.build(gl, 20);
+      };
+      const towerModel = Lean4HumanFrontier.tower();
+      g.tower = solid(towerModel.frame);
+      g.towerLight = solid(towerModel.light);
+      const craftModel = Lean4HumanFrontier.craft();
+      g.craft = solid(craftModel.hull);
+      g.craftLight = solid(craftModel.light);
+      g.solid = solid;
+    }
+
     // Pedestal Hex Plinth
     const plinth = new MeshBuilder();
     plinth.addPrism(0, 0.0, 0, 0.92, 0.80, 0.10, 6, 0, Math.PI / 6);
@@ -2133,10 +2149,10 @@
 
     // Upload real 1,160 Lean Truth DAG stars, gentle 5-layer silk nebula clouds, gossamer filaments,
     // AND warm settled Conjecture Lantern Stars — ONE unified, gentle celestial cosmos!
-    syncTruthDag(stars, edges, clusters, nebPalette, recentByCluster, isLight, settledConjectures = []) {
+    syncTruthDag(stars, edges, clusters, nebPalette, recentByCluster, isLight, settledConjectures = [], frontier = null) {
       const conjKey = settledConjectures ? settledConjectures.length : 0;
       const palKey = nebPalette?.[0] ? nebPalette[0].join(',') : '';
-      const key = `${stars?.length || 0}:${edges?.length || 0}:${recentByCluster?.size || 0}:${conjKey}:${isLight ? 1 : 0}:${palKey}`;
+      const key = `${stars?.length || 0}:${edges?.length || 0}:${recentByCluster?.size || 0}:${conjKey}:${isLight ? 1 : 0}:${palKey}:${frontier?.key || ''}`;
       if (key === this.starHash) return;
       this.starHash = key;
       const isMatrixPal = !isLight && nebPalette?.[0] && nebPalette[0][1] > 210 && nebPalette[0][0] < 90 && nebPalette[0][2] < 160;
@@ -2293,6 +2309,27 @@
         }
       }
 
+      // 3C. Lean4Human frontier: settled propositions form a gold rim just outside each galaxy,
+      // open propositions lie unlit beyond it. World positions are kept in ledger order for the HUD.
+      this.frontierStars = [];
+      if (frontier?.stars?.length && this.clusterCenters.size) {
+        const proved = isLight ? [0.66, 0.42, 0.06] : (isMatrixPal ? [0.66, 0.96, 0.44] : [0.95, 0.79, 0.47]);
+        const refuted = isLight ? [0.72, 0.34, 0.10] : (isMatrixPal ? [0.52, 0.94, 0.62] : [0.96, 0.67, 0.45]);
+        const unlit = isLight ? [0.36, 0.42, 0.50] : (isMatrixPal ? [0.06, 0.40, 0.18] : [0.40, 0.48, 0.64]);
+        for (const f of frontier.stars) {
+          if (!f) { this.frontierStars.push(null); continue; }
+          const [wx, wy, wz] = mapStarToCelestialRing(f[0], f[1], f[2], f[3], this.clusterCenters);
+          this.frontierStars.push([wx, wy, wz, f[3]]);
+          if (f[4] > 0) {
+            const c = f[4] === 2 ? refuted : proved;
+            // The latest inscriptions are large enough to take the four-point glint.
+            starData.push(wx, wy, wz, c[0], c[1], c[2], 40.0 + (f[5] ? 7.4 : 3.3), isLight ? 0.92 : (f[5] ? 0.92 : 0.56), f[3] + 1, 0.955);
+          } else {
+            starData.push(wx, wy, wz, unlit[0], unlit[1], unlit[2], 2.5, isLight ? 0.40 : 0.36, f[3] + 1, 0.985);
+          }
+        }
+      }
+
       // 4. Clean, Uncluttered Intra-Galaxy Constellation Filaments (cross-galaxy bridges stay as sweeping orbital arcs!)
       if (edges && edges.length && worldPts.length) {
         for (let i = 0; i < edges.length; i++) {
@@ -2330,6 +2367,34 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, this.geo.dagEdgeVbo);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(edgeData), gl.STATIC_DRAW);
       this.geo.dagEdgeCount = edgeData.length / 9;
+    }
+
+    // Model matrix that points a model's +X axis along dir, rolled by spin about that axis.
+    aimMatrix(out, p, d, spin, s) {
+      let rx = -d[2], rz = d[0];
+      const rl = Math.hypot(rx, rz);
+      if (rl < 1e-4) { rx = 1; rz = 0; } else { rx /= rl; rz /= rl; }
+      const ux = -rz * d[1], uy = rz * d[0] - rx * d[2], uz = rx * d[1];
+      const c = Math.cos(spin), n = Math.sin(spin);
+      out[0] = d[0] * s; out[1] = d[1] * s; out[2] = d[2] * s; out[3] = 0;
+      out[4] = (ux * c + rx * n) * s; out[5] = uy * c * s; out[6] = (uz * c + rz * n) * s; out[7] = 0;
+      out[8] = (rx * c - ux * n) * s; out[9] = -uy * n * s; out[10] = (rz * c - uz * n) * s; out[11] = 0;
+      out[12] = p[0]; out[13] = p[1]; out[14] = p[2]; out[15] = 1;
+    }
+
+    // Rebuild the mothership for the current number of discoverers and docked craft.
+    setVesselCrew(crew, docked) {
+      const key = crew + ':' + docked;
+      if (this.vesselKey === key || !this.geo?.solid) return this.vesselMesh;
+      const model = Lean4HumanFrontier.vessel(crew, docked);
+      for (const mesh of [this.vesselMesh?.hull, this.vesselMesh?.light]) {
+        if (!mesh) continue;
+        this.gl.deleteBuffer(mesh.vbo);
+        this.gl.deleteBuffer(mesh.ebo);
+      }
+      this.vesselKey = key;
+      this.vesselMesh = { hull: this.geo.solid(model.hull), light: this.geo.solid(model.light), nose: model.nose, dock: model.dock };
+      return this.vesselMesh;
     }
 
     drawMesh(mesh, modelMat, accent, active, running, themeIdx, t, edgeAlpha, stationAlpha, genesisRadius = 99.0) {
@@ -2406,7 +2471,7 @@
         sonarRadius = 0.0, sonarAlpha = 0.0,
         rheostatRevX = -2.0, rheostatStuX = 2.0,
         genesisRadius = 99.0, genesisCut = 1.05, ciLoad = 0.45, scholarCount = 223,
-        exposure = 1.0
+        exposure = 1.0, vessel = null, tower = null, craft = []
       } = params;
       const gl = this.gl;
       if (this.contextLost || gl.isContextLost()) return;
@@ -2673,6 +2738,27 @@
             this.drawMesh(this.geo.dirCore, this.modelMat, accent, eyeAct, 1.0, themeIdx, tAnim, edgeA * 1.35, entAlpha, genesisRadius);
             M4.compose(this.modelMat, e.x, fy, e.z, Math.sin(tAnim * 0.28) * 0.16, -tAnim * 0.24, 0, scEye, scEye, scEye);
             this.drawMesh(this.geo.dirRing, this.modelMat, accent, ringAct, 1.0, themeIdx, tAnim, edgeA * 1.18, entAlpha, genesisRadius);
+          }
+        }
+
+        // Lean4Human: launch tower on the station, mothership among the galaxies, craft in flight.
+        if (this.geo.tower) {
+          const hull = isMatrix ? [0.13, 1.0, 0.48] : this.geo.tints.cyan;
+          const lamp = isMatrix ? [0.66, 1.0, 0.46] : (isLight ? [0.72, 0.46, 0.08] : this.geo.tints.amber);
+          if (tower && stationAlpha > 0.04) {
+            M4.compose(this.modelMat, tower.x, tower.y, tower.z, 0, 0, 0, 1, 1, 1);
+            this.drawMesh(this.geo.tower, this.modelMat, hull, 0.6, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.55, stationAlpha, genesisRadius);
+            this.drawMesh(this.geo.towerLight, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
+          }
+          if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
+            this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.spin, vessel.scale);
+            this.drawMesh(this.vesselMesh.hull, this.modelMat, hull, 0.75, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.62, vessel.alpha, 99.0);
+            this.drawMesh(this.vesselMesh.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, vessel.alpha, 99.0);
+          }
+          for (const c of craft) {
+            this.aimMatrix(this.modelMat, c.pos, c.dir, c.spin, c.scale);
+            this.drawMesh(this.geo.craft, this.modelMat, hull, 0.9, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.62, c.alpha, 99.0);
+            this.drawMesh(this.geo.craftLight, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, c.alpha, 99.0);
           }
         }
 

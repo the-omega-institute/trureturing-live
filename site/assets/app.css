@@ -3518,3 +3518,110 @@ nyx-assistant button[slot="prompt"]:focus-visible {
 @media (max-width: 980px) and (orientation: landscape) {
   .hive-board { position: relative; height: 64vh; min-height: 320px; }
 }
+
+/* Lean4Human frontier vessel: boarding link in the top bar and the vessel card */
+.vessel-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  color: var(--gold);
+  font: 700 11px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.vessel-cta[hidden] { display: none; }
+.vessel-cta:hover { background: color-mix(in srgb, var(--gold) 24%, transparent); border-color: var(--gold); }
+.vessel-cta i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 8px var(--gold);
+}
+[data-theme="light"] .vessel-cta { color: #8a5a0c; border-color: rgba(160, 104, 16, 0.55); background: rgba(200, 140, 40, 0.12); }
+[data-theme="light"] .vessel-cta i { background: #a06810; box-shadow: none; }
+@media (max-width: 1180px) { .vessel-cta { display: none; } }
+
+.vessel-card {
+  width: 332px;
+  max-height: calc(100% - 190px);
+  overflow-y: auto;
+  border-color: rgba(255, 210, 120, 0.42);
+  scrollbar-width: thin;
+}
+.vessel-card .vc-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 10px; }
+.vessel-card .vc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 7px;
+  border: 1px solid rgba(120, 220, 214, 0.2);
+  border-radius: 6px;
+}
+.vessel-card .vc-stat strong { color: #f2fffd; font: 700 15px/1.1 "Geist Mono", ui-monospace, monospace; }
+.vessel-card .vc-stat span { color: rgba(160, 200, 206, 0.85); font-size: 10px; line-height: 1.25; }
+.vessel-card .vc-stat.is-gold strong { color: #ffd98a; }
+.vessel-card .vc-stat.is-cyan strong { color: #7fe3dc; }
+.vessel-card .vc-label {
+  display: block;
+  margin-bottom: 4px;
+  color: rgba(160, 200, 206, 0.75);
+  font: 700 9.5px/1.3 "Geist Mono", ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+.vessel-card .vc-target { margin-bottom: 10px; padding: 8px 9px; border-left: 2px solid rgba(255, 210, 120, 0.7); background: rgba(255, 200, 90, 0.06); }
+.vessel-card .vc-target .gnc-meta { margin-bottom: 2px; }
+.vessel-card .vc-target-title { margin: 0 0 5px; color: #f2fffd; font-weight: 600; }
+.vessel-card .vc-crew { margin-bottom: 10px; }
+.vessel-card .vc-crew-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.vessel-card a.vc-crew-row:hover,
+.vessel-card .vc-crew-row.is-picked { background: rgba(120, 220, 214, 0.1); }
+.vessel-card .vc-crew-row svg path { fill: none; stroke: #7fe3dc; stroke-width: 0.06; stroke-linejoin: round; }
+.vessel-card .vc-login { overflow: hidden; color: #f2fffd; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.vessel-card .vc-knot { color: rgba(160, 200, 206, 0.85); font: 10.5px/1 "Geist Mono", ui-monospace, monospace; }
+.vessel-card .vc-works { min-width: 44px; color: #ffd98a; font: 700 11px/1 "Geist Mono", ui-monospace, monospace; text-align: right; }
+.vessel-card .vc-crew-row.is-open { grid-template-columns: 30px 1fr; margin-top: 3px; border: 1px dashed rgba(120, 220, 214, 0.4); }
+.vessel-card .vc-berth { color: #7fe3dc; font: 700 12px/1 "Geist Mono", ui-monospace, monospace; text-align: center; }
+.vessel-card .vc-berth-text { color: rgba(200, 230, 230, 0.85); font-size: 11px; line-height: 1.4; }
+.vessel-card .vc-board {
+  display: block;
+  padding: 9px 12px;
+  border: 1px solid rgba(255, 210, 120, 0.7);
+  border-radius: 8px;
+  background: rgba(255, 200, 90, 0.16);
+  color: #ffe2a2;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.vessel-card .vc-board:hover { background: rgba(255, 200, 90, 0.3); }
+[data-theme="light"] .vessel-card { border-color: rgba(160, 104, 16, 0.4); }
+[data-theme="light"] .vessel-card .vc-stat { border-color: rgba(16, 118, 110, 0.25); }
+[data-theme="light"] .vessel-card .vc-stat strong,
+[data-theme="light"] .vessel-card .vc-target-title,
+[data-theme="light"] .vessel-card .vc-login { color: #10302e; }
+[data-theme="light"] .vessel-card .vc-stat span,
+[data-theme="light"] .vessel-card .vc-label,
+[data-theme="light"] .vessel-card .vc-knot,
+[data-theme="light"] .vessel-card .vc-berth-text { color: rgba(40, 70, 74, 0.8); }
+[data-theme="light"] .vessel-card .vc-stat.is-gold strong,
+[data-theme="light"] .vessel-card .vc-works { color: #8a5a0c; }
+[data-theme="light"] .vessel-card .vc-stat.is-cyan strong,
+[data-theme="light"] .vessel-card .vc-berth { color: #10766e; }
+[data-theme="light"] .vessel-card .vc-board { border-color: rgba(160, 104, 16, 0.6); background: rgba(200, 140, 40, 0.14); color: #7a4e08; }
