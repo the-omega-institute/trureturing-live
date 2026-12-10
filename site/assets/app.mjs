@@ -3523,6 +3523,878 @@ async function fetchTruthNebula() {
 }
 
 // ============================================================================
+// LEAN4HUMAN MOTHERSHIP
+// The public Lean4Human ledger drawn around the Truth DAG galaxies: settled
+// propositions form a gold rim, open ones lie unlit beyond it. The mothership
+// patrols above the galaxies and holds its lamp on one proposition at a time.
+// Every inscribed discoverer is aboard, with a berth light on the ship and a
+// form of their own built from their record; picking one in the ship's card
+// draws their solved propositions in the sky as one connected constellation.
+// A launch tower on the station sends each new discoverer's craft up to dock.
+// ============================================================================
+const lean4human = {
+  loaded: false, loading: false, data: null, key: '', stars: null,
+  patrol: [], crew: [], alpha: 0, screen: null,
+  nav: { at: 0, to: null, since: 0 }, queue: [], flight: null, docked: 0, burst: 0,
+  picked: null, cardHit: null, hero: 0
+};
+const frontierApi = () => (typeof window !== 'undefined' ? window.Lean4HumanFrontier : null) || null;
+const LAUNCH_TOWER = [2.35, 0.0, 7.2];
+const TOWER_SCALE = 0.86;
+const KERNEL_GATE = [0, 0.06, 1.55];
+const CREW_SHOWN = 24;
+const crewSeenKey = 'trureturing-live.lean4human-crew.v1';
+const unit3 = v => {
+  const n = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / n, v[1] / n, v[2] / n];
+};
+const clamp01 = v => Math.max(0, Math.min(1, v));
+
+function loadLean4Human() {
+  if (lean4human.loaded || !frontierApi() || /jsdom/i.test(navigator.userAgent || '')) return;
+  return lean4human.loading ||= fetchLean4Human();
+}
+
+async function fetchLean4Human() {
+  try {
+    const resp = await fetch('data/lean4human.v1.json', { cache: 'no-cache' });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data?.schema === 'trureturing.lean4human-frontier.v1' && Array.isArray(data.problems)) initLean4Human(data);
+  } catch {
+    // Without the ledger the observatory renders as before.
+  } finally {
+    lean4human.loading = false;
+  }
+}
+
+function initLean4Human(data) {
+  const api = frontierApi();
+  lean4human.data = data;
+  lean4human.key = `${data.synced_at}:${data.problems.length}`;
+  lean4human.stars = null;
+  lean4human.patrol = api.patrol(data);
+  lean4human.crew = api.profiles(data);
+  // A craft is launched for every discoverer this browser has not seen aboard yet. On a first
+  // visit that is the latest one; `?preview=boarding` replays them all.
+  let seen = null, replay = false;
+  try {
+    seen = JSON.parse(localStorage.getItem(crewSeenKey) || 'null');
+    replay = new URLSearchParams(location.search).get('preview') === 'boarding';
+  } catch {}
+  const known = new Set(Array.isArray(seen) ? seen.map(String) : []);
+  lean4human.queue = replay ? lean4human.crew.slice()
+    : Array.isArray(seen) ? lean4human.crew.filter(c => !known.has(String(c.id)))
+    : lean4human.crew.slice(-1);
+  lean4human.docked = lean4human.crew.length - lean4human.queue.length;
+  try { localStorage.setItem(crewSeenKey, JSON.stringify(lean4human.crew.map(c => String(c.id)))); } catch {}
+  lean4human.loaded = true;
+  renderVesselCta();
+}
+
+function renderVesselCta() {
+  const link = $('#vessel-cta');
+  if (!link) return;
+  const api = frontierApi();
+  const counts = lean4human.data?.counts;
+  if (!api || !counts) {
+    link.hidden = true;
+    return;
+  }
+  link.hidden = false;
+  link.href = api.portalUrl(curLang());
+  link.title = L('带上你的 AI 或你的头脑', 'Bring your AI or your mind');
+  const open = Number(counts.unproved || 0).toLocaleString();
+  link.querySelector('span').textContent = L(`登舰 Lean4Human · ${open} 道待证`, `Board Lean4Human · ${open} open`);
+}
+
+// Ledger stars for the engine, placed once the galaxy centres are known.
+function frontierForEngine() {
+  const api = frontierApi();
+  if (!api || !lean4human.loaded || !truthNebula.loaded) return null;
+  lean4human.stars ||= api.stars(lean4human.data, truthNebula.clusters);
+  return { key: lean4human.key, stars: lean4human.stars };
+}
+
+function frontierWorld(index) {
+  const s = holoCam.gl.frontierStars?.[index];
+  return s ? holoCam.gl.applyGather([s[0], s[1], s[2]], s[3]) : null;
+}
+
+const skyCluster = cid => holoCam.gl?.skyClusters?.find(c => c.cl.id === cid) || null;
+const galaxyLabel = cid => {
+  const cl = skyCluster(cid)?.cl;
+  return cl ? (isEn() ? langGalaxyName(cl) : (cl.zh || cl.name)) : '';
+};
+// One hue per Truth DAG galaxy, for the strands and threads of discoverer galaxies.
+const GALAXY_HUES = [[124, 226, 244], [172, 152, 242], [249, 190, 110], [112, 230, 190], [122, 172, 250], [242, 152, 176], [236, 226, 190]];
+function galaxyInk(cid, isLight) {
+  const hue = GALAXY_HUES[cid] || GALAXY_HUES[0];
+  return isLight ? hue.map(v => Math.round(v * 0.52)) : hue;
+}
+
+// The mothership holds above a proposition, leaning away from its galaxy's centre.
+function vesselStation(target, mesh, scale) {
+  const star = frontierWorld(target.index);
+  if (!star) return null;
+  const sc = skyCluster(target.cid);
+  const centre = sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
+  const flat = unit3([star[0] - centre[0], 0, star[2] - centre[2]]);
+  const out = unit3([flat[0] * 0.38, 1, flat[2] * 0.38]);
+  const gap = mesh.nose * scale + 1.25;
+  return { star, pos: star.map((v, i) => v + out[i] * gap) };
+}
+
+function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
+  const api = frontierApi();
+  const gl = holoCam.gl;
+  lean4human.screen = null;
+  const crew = lean4human.crew.length;
+  if (!api || !gl || !lean4human.patrol.length || !gl.frontierStars?.length) return null;
+  const mesh = gl.setVesselCrew(crew, lean4human.docked);
+  if (!mesh) return null;
+  const want = galaxyFocused || holoCam.fullAtlasAlpha > 0.35 ? 0 : clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
+  lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
+  const scale = api.vesselScale(crew);
+  const still = state.quiet || reduced;
+  const pace = api.tempo(crew);
+  const dwellMs = 9000 / pace, moveMs = 5200 / pace;
+  const count = lean4human.patrol.length;
+  const nav = lean4human.nav;
+  const station = i => vesselStation(lean4human.patrol[i], mesh, scale);
+  // A stop the visitor can see: clear of the top bar, the bottom deck, the right-hand panels,
+  // the Akasha Eye and, while a discoverer is picked, the card docked on the left.
+  const eye = holoWorld.direction && gl.project(holoWorld.direction.x, holoWorld.direction.y, holoWorld.direction.z);
+  const minX = lean4human.picked != null ? 470 : 110;
+  const inView = i => {
+    const s = station(i);
+    if (!s) return false;
+    const a = gl.project(s.pos[0], s.pos[1], s.pos[2]), b = gl.project(s.star[0], s.star[1], s.star[2]);
+    if (!a || !b) return false;
+    if (eye && Math.hypot(a.x - eye.x, a.y - eye.y) < Math.max(260, eye.s * 3.4 + a.s * scale * 1.2)) return false;
+    return [a, b].every(p => p.x > minX && p.x < maxSafeX - 150 && p.y > 130 && p.y < h - 170);
+  };
+  if (still) {
+    nav.to = null;
+  } else if (nav.to == null) {
+    if (!nav.since) nav.since = nowMs;
+    if (nowMs - nav.since > dwellMs || (nowMs - nav.since > 1200 && !inView(nav.at))) {
+      let next = (nav.at + 1) % count;
+      for (let k = 1; k < count; k++) {
+        if (inView((nav.at + k) % count)) { next = (nav.at + k) % count; break; }
+      }
+      nav.to = next;
+      nav.since = nowMs;
+    }
+  } else if (nowMs - nav.since >= moveMs) {
+    nav.at = nav.to;
+    nav.to = null;
+    nav.since = nowMs;
+  }
+  const a = station(nav.at);
+  const b = nav.to == null ? a : station(nav.to);
+  if (!a || !b) return null;
+  const holding = nav.to == null;
+  const e = holding ? 0 : growthEase((nowMs - nav.since) / moveMs);
+  const arc = Math.sin(e * Math.PI);
+  const pos = a.pos.map((v, i) => v + (b.pos[i] - v) * e);
+  pos[1] += arc * 0.7 + (still ? 0 : Math.sin(nowMs / 1700) * 0.05);
+  // Nose on the proposition while holding, along the flight path in transit.
+  const aim = a.star.map((v, i) => v + (b.star[i] - v) * e);
+  const toStar = unit3(aim.map((v, i) => v - pos[i]));
+  const course = unit3(b.pos.map((v, i) => v - a.pos[i]));
+  const dir = unit3(toStar.map((v, i) => v * (1 - arc * 0.85) + course[i] * arc * 0.85));
+  const hold = holding ? (still ? 0.5 : (nowMs - nav.since) / dwellMs) : 0;
+  const beam = holding ? growthEase(hold / 0.1) * (1 - growthEase((hold - 0.93) / 0.07)) : 0;
+  // Fade out before the hull reaches the right-hand panels.
+  const onScreen = gl.project(pos[0], pos[1], pos[2]);
+  const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
+  return {
+    pos, dir, scale, spin: still ? 0.6 : nowMs / 2600, alpha: lean4human.alpha * clear,
+    sky: lean4human.alpha, nose: mesh.nose, dock: mesh.dock, holding, beam, still,
+    target: lean4human.patrol[holding ? nav.at : nav.to],
+    star: holding ? a.star : b.star
+  };
+}
+
+// One craft at a time rises from the tower and docks; the mothership gains a port when it arrives.
+function stepLaunch(nowMs, pose) {
+  const gl = holoCam.gl;
+  if (!pose || pose.still) return null;
+  if (!lean4human.flight && lean4human.queue.length && holoCam.bootAge > 4 && !introCinema.active && pose.alpha > 0.5) {
+    lean4human.flight = { crew: lean4human.queue.shift(), t0: nowMs };
+    sciFiAudio.playGalaxy();
+  }
+  const flight = lean4human.flight;
+  if (!flight) return null;
+  const u = (nowMs - flight.t0) / 7600;
+  if (u >= 1) {
+    lean4human.flight = null;
+    lean4human.docked = lean4human.crew.length - lean4human.queue.length;
+    lean4human.burst = nowMs;
+    return null;
+  }
+  const e = u * u * (3 - 2 * u);
+  const p0 = [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.5) * TOWER_SCALE, LAUNCH_TOWER[2]];
+  const p3 = pose.pos.map((v, i) => v + pose.dir[i] * pose.dock * pose.scale);
+  const p1 = [p0[0], p0[1] + 4.2, p0[2]];
+  const p2 = p3.map((v, i) => v - pose.dir[i] * 2.4 - (i === 1 ? 1.6 : 0));
+  const bez = t => p0.map((_, i) => (1 - t) ** 3 * p0[i] + 3 * (1 - t) ** 2 * t * p1[i] + 3 * (1 - t) * t * t * p2[i] + t ** 3 * p3[i]);
+  const pos = bez(e), ahead = bez(Math.min(1, e + 0.02));
+  const dir = e > 0.97 ? pose.dir : unit3(ahead.map((v, i) => v - pos[i]));
+  return {
+    pos, dir, spin: nowMs / 900, scale: 0.46, alpha: clamp01(u / 0.05) * clamp01((1 - u) / 0.06) * Math.max(pose.sky, 0.4),
+    crew: flight.crew, trail: Array.from({ length: 25 }, (_, i) => bez((e * i) / 24)), from: p0
+  };
+}
+
+function frontierTargetLines(target) {
+  const who = lean4human.crew[target.who];
+  const title = target.title.length > 46 ? `${target.title.slice(0, 45)}…` : target.title;
+  if (target.status) {
+    const verdict = target.status === 2 ? L('✕ 已否证', '✕ DISPROVED') : L('✓ 已证', '✓ PROVED');
+    const day = target.at ? target.at.slice(5, 16).replace('T', ' ') : '';
+    return [`${verdict}${who ? ` · @${who.login}` : ''}${day ? ` · ${day} UTC` : ''}`, title];
+  }
+  const origin = [target.proposer, target.year || ''].filter(Boolean).join(' ');
+  return [`${L('○ 待证', '○ OPEN')}${origin ? ` · ${origin}` : ''}`, title];
+}
+
+function plate(ctx, lines, x, y, col, isLight, alpha) {
+  ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+  const tw = Math.max(...lines.map(s => ctx.measureText(s).width)) + 18;
+  const bh = lines.length * 15 + 8;
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.fillStyle = isLight ? 'rgba(250, 247, 240, 0.94)' : 'rgba(6, 12, 22, 0.90)';
+  ctx.strokeStyle = rgba(col, 0.65);
+  ctx.lineWidth = 1;
+  ctx.fillRect(x, y, tw, bh);
+  ctx.strokeRect(x, y, tw, bh);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  lines.forEach((line, i) => {
+    ctx.font = i ? '500 10.5px "Geist", -apple-system, "PingFang SC", sans-serif' : '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = i ? (isLight ? 'rgba(24, 40, 48, 0.94)' : 'rgba(232, 242, 248, 0.94)') : rgba(col, 0.98);
+    ctx.fillText(line, x + 9, y + 12 + i * 15);
+  });
+  ctx.globalAlpha = 1;
+  return tw;
+}
+
+// The name of a discoverer's form, and the rule that gives it.
+function formName(form) {
+  if (form.kind === 'mobius') {
+    const edge = form.twists === 3 ? L(' · 边界是三叶结', ' · its edge is a trefoil')
+      : form.twists === 5 ? L(' · 边界是五叶结', ' · its edge is a cinquefoil') : '';
+    return L(`莫比乌斯带 · ${form.twists} 个半扭${edge}`, `Möbius band · ${form.twists} half-twist${form.twists > 1 ? 's' : ''}${edge}`);
+  }
+  if (form.kind === 'plane') {
+    const pct = Math.round((0.15 + 0.85 * form.within) * 100);
+    return L(`射影平面 · 罗马曲面向 Boy 曲面形变 ${pct}%`, `Projective plane · Roman surface ${pct}% of the way to Boy's`);
+  }
+  if (form.kind === 'klein') return L('克莱因瓶 · 两条莫比乌斯带沿公共边界缝合', 'Klein bottle · two Möbius bands sewn along their boundary');
+  const tori = Math.min(7, form.lead + 2);
+  return L(`三维球面 · ${tori} 层环面上的 Hopf 纤维`, `Three-sphere · Hopf fibres on ${tori} nested tori`);
+}
+const formShort = form => ({
+  mobius: L(`莫比乌斯带 ×${form.twists}`, `Möbius ×${form.twists}`),
+  plane: L('射影平面', 'Projective plane'),
+  klein: L('克莱因瓶', 'Klein bottle'),
+  hopf: L('Hopf 纤维', 'Hopf fibres')
+}[form.kind]);
+
+// Draw a discoverer's form. Lines nearer the viewer are stronger.
+function drawForm(ctx, crew, cx, cy, radius, angle, small) {
+  const api = frontierApi();
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const isMatrix = document.documentElement.dataset.look === 'matrix';
+  const gold = isLight ? [150, 96, 14] : isMatrix ? [168, 245, 112] : [250, 216, 150];
+  const figure = small ? (crew.thumb ||= api.figure(crew.form, 0.4)) : (crew.figure ||= api.figure(crew.form));
+  const place = p => api.turn(p, crew.form.turn + angle, crew.form.tilt);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const line of figure.lines) {
+    const ink = line.galaxy < 0 ? gold : galaxyInk(line.galaxy, isLight);
+    const base = line.galaxy < 0 ? (line.bold ? 0.95 : 0.42) : (isLight ? 0.85 : 0.70);
+    ctx.lineWidth = (line.bold ? 1.5 : 0.9) * (small ? 0.75 : 1);
+    ctx.setLineDash(line.dashed ? [2.2, 2.6] : []);
+    const pts = line.points.map(place);
+    // Stroke in short runs of similar depth, so the far side recedes.
+    const runs = small ? 1 : Math.max(1, Math.round(pts.length / 6));
+    const size = Math.ceil((pts.length - 1) / runs);
+    for (let r = 0; r < runs; r++) {
+      const from = r * size, to = Math.min(pts.length - 1, from + size);
+      if (from >= to) break;
+      const depth = (pts[from][2] + pts[to][2]) / 2;
+      ctx.strokeStyle = rgba(ink, base * (0.30 + 0.70 * clamp01((depth + 1) / 2)));
+      ctx.beginPath();
+      ctx.moveTo(cx + pts[from][0] * radius, cy - pts[from][1] * radius);
+      for (let i = from + 1; i <= to; i++) ctx.lineTo(cx + pts[i][0] * radius, cy - pts[i][1] * radius);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  const dot = small ? 1.4 : 3.1;
+  for (const bead of figure.beads) {
+    const p = place(bead);
+    ctx.fillStyle = rgba(gold, 0.55 + 0.45 * clamp01((p[2] + 1) / 2));
+    ctx.beginPath();
+    ctx.arc(cx + p[0] * radius, cy - p[1] * radius, dot, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function formCanvas(crew, width, height, small) {
+  const canvas = document.createElement('canvas');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  canvas.setAttribute('aria-hidden', 'true');
+  const paint = angle => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    drawForm(ctx, crew, width / 2, height / 2, Math.min(width, height) * (small ? 0.46 : 0.44), angle, small);
+  };
+  paint(0);
+  return { canvas, paint };
+}
+
+// A picked discoverer's solved propositions, each tied to the nearest one they inscribed earlier.
+function crewConstellation(crew) {
+  const api = frontierApi();
+  if (!crew.edges && lean4human.stars) {
+    crew.edges = api.constellation(crew.solved.map(index => lean4human.stars[index] || null));
+  }
+  return crew.edges || [];
+}
+
+function drawConstellation(ctx, crew, pose, isLight, gold, maxSafeX, h) {
+  const gl = holoCam.gl;
+  const edges = crewConstellation(crew);
+  const dense = clamp01((crew.solved.length - 40) / 400);
+  // The card is docked on the left while a discoverer is picked.
+  const card = $('#vessel-card');
+  const left = card && !card.hidden ? card.offsetLeft + card.offsetWidth + 14 : 24;
+  const points = crew.solved.map(index => {
+    const world = frontierWorld(index);
+    const p = world && gl.project(world[0], world[1], world[2]);
+    return p && p.x > left - 6 && p.x < maxSafeX && p.y > 40 && p.y < h - 60 ? p : null;
+  });
+  const problems = lean4human.data.problems;
+  ctx.lineWidth = 0.9 - dense * 0.3;
+  for (const [from, to] of edges) {
+    const a = points[from], b = points[to];
+    if (!a || !b) continue;
+    const far = problems[crew.solved[from]][2] !== problems[crew.solved[to]][2];
+    ctx.strokeStyle = rgba(far ? gold : galaxyInk(problems[crew.solved[to]][2], isLight), (far ? 0.55 : 0.62 - dense * 0.26) * pose.sky);
+    ctx.setLineDash(far ? [3, 5] : []);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    if (far) ctx.quadraticCurveTo((a.x + b.x) / 2, Math.min(a.y, b.y) - 40, b.x, b.y); else ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const dot = 2.2 - dense * 0.9;
+  points.forEach((p, i) => {
+    if (!p) return;
+    ctx.fillStyle = rgba(problems[crew.solved[i]][1] === 2 ? (isLight ? [170, 80, 30] : [250, 170, 120]) : gold, 0.95 * pose.sky);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, i === 0 ? dot + 1.6 : dot, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  // A small constellation names each of its propositions.
+  if (crew.solved.length <= 6) {
+    ctx.font = '500 9.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    points.forEach((p, i) => {
+      if (!p) return;
+      const row = problems[crew.solved[i]];
+      ctx.strokeStyle = rgba(galaxyInk(row[2], isLight), 0.85 * pose.sky);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+      if (i === 0) return;
+      const title = String(row[3] || '');
+      const text = `${i + 1} · ${title.length > 34 ? title.slice(0, 33) + '…' : title}`;
+      const tw = ctx.measureText(text).width;
+      const toLeft = p.x + 12 + tw > maxSafeX - 8;
+      ctx.textAlign = toLeft ? 'right' : 'left';
+      ctx.globalAlpha = pose.sky;
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
+      ctx.strokeText(text, p.x + (toLeft ? -12 : 12), p.y);
+      ctx.fillStyle = rgba(gold, 0.92);
+      ctx.fillText(text, p.x + (toLeft ? -12 : 12), p.y);
+      ctx.globalAlpha = 1;
+    });
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+  // The first inscription is the root, tied back to the ship.
+  const root = points[0];
+  const ship = gl.project(pose.pos[0], pose.pos[1], pose.pos[2]);
+  if (root) {
+    if (ship && pose.alpha > 0.2) {
+      ctx.strokeStyle = rgba(gold, 0.5 * pose.alpha);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath();
+      ctx.moveTo(ship.x, ship.y);
+      ctx.lineTo(root.x, root.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.strokeStyle = rgba(gold, 0.9 * pose.sky);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(root.x, root.y, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (root) {
+    const day = (crew.first_at || '').slice(0, 10);
+    const text = L(`1 · 首道署名 ${day}`, `1 · first inscribed ${day}`);
+    ctx.font = '600 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    ctx.textBaseline = 'middle';
+    const toLeft = root.x + 16 + ctx.measureText(text).width > maxSafeX - 8;
+    ctx.textAlign = toLeft ? 'right' : 'left';
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = pose.sky;
+    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
+    ctx.strokeText(text, root.x + (toLeft ? -15 : 15), root.y);
+    ctx.fillStyle = rgba(gold, 0.98);
+    ctx.fillText(text, root.x + (toLeft ? -15 : 15), root.y);
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+}
+
+function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, maxSafeX, nowMs) {
+  const api = frontierApi();
+  const gl = holoCam.gl;
+  if (!pose || !api || !gl) return;
+  const A = pose.alpha;
+  const gold = isLight ? [150, 96, 14] : isBlueprint ? [168, 245, 112] : [250, 216, 150];
+  const cyan = isLight ? [12, 104, 120] : isBlueprint ? [60, 240, 130] : [124, 226, 244];
+  const screen = { ship: null, star: null, tower: null };
+  lean4human.screen = screen;
+  ctx.save();
+  const picked = lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) : null;
+  if (picked && pose.sky > 0.2) drawConstellation(ctx, picked, pose, isLight, gold, maxSafeX, h);
+
+  const ship = gl.project(pose.pos[0], pose.pos[1], pose.pos[2]);
+  const reach = pose.nose * pose.scale;
+  const nose = gl.project(pose.pos[0] + pose.dir[0] * reach, pose.pos[1] + pose.dir[1] * reach, pose.pos[2] + pose.dir[2] * reach);
+  const star = gl.project(pose.star[0], pose.star[1], pose.star[2]);
+
+  // 1. The lamp's light, from the nose to the proposition it holds on.
+  if (nose && star && pose.beam > 0.01 && A > 0.05) {
+    const dx = star.x - nose.x, dy = star.y - nose.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const px = -dy / len, py = dx / len;
+    const spread = Math.max(10, len * 0.19) * 1.3;
+    const ex = nose.x + dx * 1.3, ey = nose.y + dy * 1.3;
+    const grad = ctx.createLinearGradient(nose.x, nose.y, ex, ey);
+    grad.addColorStop(0, rgba(gold, 0.50 * A * pose.beam));
+    grad.addColorStop(0.62, rgba(gold, 0.14 * A * pose.beam));
+    grad.addColorStop(1, rgba(gold, 0));
+    if (!isLight) ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(nose.x, nose.y);
+    ctx.lineTo(ex + px * spread, ey + py * spread);
+    ctx.lineTo(ex - px * spread, ey - py * spread);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgba(gold, 0.6 * A * pose.beam);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(nose.x, nose.y);
+    ctx.lineTo(star.x, star.y);
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (nose && A > 0.05) {
+    const glow = ctx.createRadialGradient(nose.x, nose.y, 0, nose.x, nose.y, 15);
+    glow.addColorStop(0, rgba(gold, 0.8 * A));
+    glow.addColorStop(1, rgba(gold, 0));
+    if (!isLight) ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(nose.x, nose.y, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // 2. The proposition under the light and its ledger record.
+  if (ship && star && pose.beam > 0.2 && A > 0.3 && star.x > 18 && star.x < maxSafeX && star.y > 52 && star.y < h - 68) {
+    const k = pose.beam * A;
+    const col = pose.target.status ? gold : cyan;
+    screen.star = { x: star.x, y: star.y };
+    ctx.strokeStyle = rgba(col, 0.9 * k);
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash(pose.target.status ? [] : [3, 3]);
+    ctx.beginPath();
+    ctx.arc(star.x, star.y, 11, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (pose.target.status) {
+      ctx.fillStyle = rgba(gold, 0.95 * k);
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (!picked) {
+      const lines = frontierTargetLines(pose.target);
+      ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+      const tw = Math.max(...lines.map(s => ctx.measureText(s).width)) + 18;
+      plate(ctx, lines, Math.max(24, Math.min(maxSafeX - tw, star.x - tw * 0.5)), star.y + 20, col, isLight, k * 1.2);
+    }
+  }
+
+  // 3. A craft on its way up from the tower, with the record of who is boarding.
+  if (craft) {
+    ctx.strokeStyle = rgba(gold, 0.5 * craft.alpha);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([1, 5]);
+    ctx.beginPath();
+    craft.trail.forEach((p, i) => {
+      const q = gl.project(p[0], p[1], p[2]);
+      if (q) { if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); }
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const at = gl.project(craft.pos[0], craft.pos[1], craft.pos[2]);
+    if (at && at.x < maxSafeX - 40) {
+      const day = (craft.crew.first_at || '').slice(0, 10);
+      plate(ctx, [
+        L(`▲ @${craft.crew.login} 登舰 · 第 ${craft.crew.order} 位`, `▲ @${craft.crew.login} boarding · #${craft.crew.order}`),
+        L(`首次署名 ${day}`, `First inscription ${day}`)
+      ], Math.min(maxSafeX - 190, at.x + 18), at.y - 16, gold, isLight, craft.alpha * 1.2);
+    }
+  }
+
+  // 4. Name plate past the stern, and a ring when a craft docks.
+  if (ship && A > 0.05) {
+    const since = (nowMs - lean4human.burst) / 1400;
+    if (lean4human.burst && since < 1) {
+      ctx.strokeStyle = rgba(gold, (1 - since) * 0.9 * A);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ship.x, ship.y, 14 + since * ship.s * pose.scale * 1.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const stern = gl.project(pose.pos[0] - pose.dir[0] * pose.scale * 1.15, pose.pos[1] - pose.dir[1] * pose.scale * 1.15, pose.pos[2] - pose.dir[2] * pose.scale * 1.15) || ship;
+    const away = Math.hypot(stern.x - ship.x, stern.y - ship.y) || 1;
+    const capX = Math.max(96, Math.min(maxSafeX - 96, stern.x + ((stern.x - ship.x) / away) * 34));
+    const capY = Math.max(140, stern.y + ((stern.y - ship.y) / away) * 26);
+    // The name plate gives way while the ship passes the Akasha Eye.
+    const eye = holoWorld.direction && gl.project(holoWorld.direction.x, holoWorld.direction.y, holoWorld.direction.z);
+    const room = eye ? clamp01((Math.hypot(capX - eye.x, capY - eye.y) - 150) / 60) : 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = A * room;
+    ctx.font = '700 11px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    const name = L('◈ LEAN4HUMAN 母舰', '◈ LEAN4HUMAN MOTHERSHIP');
+    ctx.strokeText(name, capX, capY);
+    ctx.fillStyle = rgba(gold, 0.96);
+    ctx.fillText(name, capX, capY);
+    ctx.font = '500 8.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    ctx.lineWidth = 2.6;
+    const sub = L(`${lean4human.docked} 人在舰 · 点击查看`, `${lean4human.docked} ABOARD · CLICK TO OPEN`);
+    ctx.strokeText(sub, capX, capY + 12.5);
+    ctx.fillStyle = rgba(gold, isLight ? 0.78 : 0.70);
+    ctx.fillText(sub, capX, capY + 12.5);
+    ctx.globalAlpha = 1;
+    if (A > 0.4) screen.ship = { x: ship.x, y: ship.y, r: Math.max(34, ship.s * pose.scale * 0.95) };
+  }
+
+  // 5. On the station: the line from the Lean kernel hub to the launch tower, and the tower's caption.
+  const S = holoCam.stationAlpha;
+  if (S > 0.5) {
+    const top = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (api.TOWER_TOP + 0.62) * TOWER_SCALE, LAUNCH_TOWER[2]);
+    const foot = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1], LAUNCH_TOWER[2]);
+    const gate = gl.project(KERNEL_GATE[0], KERNEL_GATE[1], KERNEL_GATE[2]);
+    // The line ends at the foot of the tower, on the side facing the hub.
+    const span = Math.hypot(LAUNCH_TOWER[0] - KERNEL_GATE[0], LAUNCH_TOWER[2] - KERNEL_GATE[2]);
+    const short = 1 - 0.78 / span;
+    const pad = gl.project(KERNEL_GATE[0] + (LAUNCH_TOWER[0] - KERNEL_GATE[0]) * short, LAUNCH_TOWER[1] + 0.06, KERNEL_GATE[2] + (LAUNCH_TOWER[2] - KERNEL_GATE[2]) * short);
+    if (gate && pad && pad.x < maxSafeX - 40) {
+      ctx.strokeStyle = rgba(gold, 0.55 * S);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      ctx.lineDashOffset = pose.still ? 0 : -(nowMs / 90) % 10;
+      ctx.beginPath();
+      ctx.moveTo(gate.x, gate.y);
+      ctx.lineTo(pad.x, pad.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      // Arrowhead at the tower end.
+      const ang = Math.atan2(pad.y - gate.y, pad.x - gate.x);
+      ctx.fillStyle = rgba(gold, 0.8 * S);
+      ctx.beginPath();
+      ctx.moveTo(pad.x, pad.y);
+      ctx.lineTo(pad.x - 8 * Math.cos(ang - 0.42), pad.y - 8 * Math.sin(ang - 0.42));
+      ctx.lineTo(pad.x - 8 * Math.cos(ang + 0.42), pad.y - 8 * Math.sin(ang + 0.42));
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = '500 9px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = S;
+      ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
+      const rail = L('内核检验通过 → 发射', 'KERNEL PASS → LAUNCH');
+      const mx = gate.x + (pad.x - gate.x) * 0.2 + 12, my = gate.y + (pad.y - gate.y) * 0.2;
+      ctx.strokeText(rail, mx, my);
+      ctx.fillStyle = rgba(gold, 0.85);
+      ctx.fillText(rail, mx, my);
+      ctx.globalAlpha = 1;
+    }
+    if (top && foot && top.x < maxSafeX - 40) {
+      // Beside the lower lattice, with a tick back to the tower.
+      const cx = top.x - Math.abs(foot.y - top.y) * 0.30 - 14, cy = top.y + (foot.y - top.y) * 0.93;
+      ctx.globalAlpha = S;
+      ctx.strokeStyle = rgba(gold, 0.6);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + 6, cy - 3);
+      ctx.lineTo(cx + 22, cy - 3);
+      ctx.stroke();
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'alphabetic';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
+      ctx.lineWidth = 2.8;
+      ctx.font = '700 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+      const cap = L('LEAN4HUMAN 发射塔', 'LEAN4HUMAN LAUNCH TOWER');
+      ctx.strokeText(cap, cx, cy);
+      ctx.fillStyle = rgba(gold, 0.95);
+      ctx.fillText(cap, cx, cy);
+      ctx.font = '500 8.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+      ctx.lineWidth = 2.6;
+      const next = L(`第 ${lean4human.crew.length + 1} 号泊位 · 待发`, `BERTH #${lean4human.crew.length + 1} · STANDING BY`);
+      ctx.strokeText(next, cx, cy + 12);
+      ctx.fillStyle = rgba(cyan, 0.9);
+      ctx.fillText(next, cx, cy + 12);
+      ctx.globalAlpha = 1;
+      screen.tower = { x: (top.x + foot.x) / 2, y: (top.y + foot.y) / 2, r: Math.max(22, Math.abs(foot.y - top.y) * 0.55) };
+    }
+  }
+  ctx.restore();
+}
+
+// The craft standing by on the tower for the next discoverer.
+function towerCraft() {
+  const S = holoCam.stationAlpha;
+  if (!lean4human.loaded || S < 0.05 || !frontierApi()) return null;
+  return {
+    pos: [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.30) * TOWER_SCALE, LAUNCH_TOWER[2]],
+    dir: [0, 1, 0], spin: state.quiet || reduced ? 0 : holoCam.time * 0.5, scale: 0.52, alpha: S * 0.95
+  };
+}
+
+// What the pointer is on: the hull, the lit proposition or the tower.
+function vesselHitAt(lx, ly) {
+  const sc = lean4human.screen;
+  if (!sc || (lean4human.alpha < 0.3 && holoCam.stationAlpha < 0.5)) return null;
+  if (sc.ship && Math.hypot(lx - sc.ship.x, ly - sc.ship.y) < sc.ship.r) return { kind: 'ship', x: sc.ship.x, y: sc.ship.y };
+  if (sc.star && Math.hypot(lx - sc.star.x, ly - sc.star.y) < 16) return { kind: 'star', x: sc.star.x, y: sc.star.y };
+  if (sc.tower && Math.hypot(lx - sc.tower.x, ly - sc.tower.y) < sc.tower.r) return { kind: 'tower', x: sc.tower.x, y: sc.tower.y };
+  return null;
+}
+
+function vesselHint(hit) {
+  const counts = lean4human.data?.counts || {};
+  const lit = Number((counts.proved || 0) + (counts.disproved || 0)).toLocaleString();
+  const open = Number(counts.unproved || 0).toLocaleString();
+  if (hit.kind === 'tower') {
+    const n = lean4human.crew.length + 1;
+    return L(`◈ Lean4Human 发射塔 · 第 ${n} 号泊位待发 · 首道证明通过内核即升空 · 点击查看`,
+      `◈ Lean4Human launch tower · berth #${n} standing by · launches when a first proof passes the kernel · Click to open`);
+  }
+  return L(
+    `◈ Lean4Human 母舰 · 已点亮 ${lit} · 待证 ${open} · ${lean4human.crew.length} 人在舰 · 点击查看`,
+    `◈ Lean4Human mothership · ${lit} lit · ${open} open · ${lean4human.crew.length} aboard · Click to open`
+  );
+}
+
+function closeVesselCard() {
+  const card = $('#vessel-card');
+  if (card) card.hidden = true;
+  lean4human.picked = null;
+  lean4human.cardHit = null;
+  lean4human.hero++;
+}
+
+// Redraw an open card, in the current language and with the current pick.
+function refreshVesselCard() {
+  if ($('#vessel-card') && !$('#vessel-card').hidden) openVesselCard(lean4human.cardHit, true);
+}
+
+function pickCrew(id) {
+  lean4human.picked = lean4human.picked === id ? null : id;
+  refreshVesselCard();
+  sciFiAudio.playNodeChord(4, 2, 2);
+}
+
+function openVesselCard(hit, quiet = false) {
+  const card = $('#vessel-card');
+  const api = frontierApi();
+  const data = lean4human.data;
+  if (!card || !api || !data) return;
+  lean4human.cardHit = hit || lean4human.cardHit;
+  const run = ++lean4human.hero;
+  const lang = curLang();
+  const counts = data.counts || {};
+  const num = v => Number(v || 0).toLocaleString();
+  const close = element('button', '×', 'gnc-close');
+  close.type = 'button';
+  close.setAttribute('aria-label', L('关闭', 'Close'));
+  close.addEventListener('click', closeVesselCard);
+
+  const stats = element('div', '', 'vc-stats');
+  for (const [value, label, cls] of [
+    [num((counts.proved || 0) + (counts.disproved || 0)), L('已点亮', 'Lit'), 'is-gold'],
+    [num(counts.unproved), L('待证', 'Open'), ''],
+    [num(lean4human.crew.length), L('在舰', 'Aboard'), ''],
+    [`#${lean4human.crew.length + 1}`, L('待发泊位', 'Standby'), 'is-cyan']
+  ]) {
+    const cell = element('div', '', `vc-stat ${cls}`);
+    cell.append(element('strong', value), element('span', label));
+    stats.append(cell);
+  }
+
+  const parts = [
+    close,
+    element('span', L('LEAN4HUMAN · 社区入口', 'LEAN4HUMAN · COMMUNITY ENTRY'), 'gnc-badge is-new'),
+    element('h3', L('Lean4Human 母舰', 'The Lean4Human Mothership'), 'gnc-title'),
+    element('p', L(
+      '冻结命题,Lean 内核检验,首个通过者署名。每位署名者的小艇从发射塔升空并入母舰:人越多,母舰越大,巡航越快。',
+      'Frozen claims, kernel assay, inscribed names. Each discoverer\'s craft rises from the launch tower and docks: more people, a larger ship and a faster patrol.'
+    ), 'gnc-summary'),
+    stats
+  ];
+
+  const picked = lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) : null;
+  // The picked discoverer's form and record, opened under their name.
+  const personBox = () => {
+    const box = element('div', '', 'vc-person');
+    const hero = formCanvas(picked, 296, 164, false);
+    hero.canvas.className = 'vc-hero';
+    const spin = () => {
+      if (run !== lean4human.hero || card.hidden) return;
+      hero.paint(state.quiet || reduced ? 0 : performance.now() / 5200);
+      if (!(state.quiet || reduced)) requestAnimationFrame(spin);
+    };
+    requestAnimationFrame(spin);
+    const form = picked.form;
+    const each = num(form.unitSize);
+    const chips = element('div', '', 'vc-chips');
+    const isLight = document.documentElement.dataset.theme === 'light';
+    for (const [cid, n] of picked.galaxies) {
+      const chip = element('span', `${galaxyLabel(cid)} ${num(n)}`, 'vc-chip');
+      chip.style.setProperty('--hue', `rgb(${galaxyInk(cid, isLight).join(',')})`);
+      chips.append(chip);
+    }
+    const asked = [picked.oldest ? L(`所答问题最早提出于 ${picked.oldest} 年`, `Oldest question answered dates from ${picked.oldest}`) : '',
+      picked.proposers.length ? L(`提出者 ${picked.proposers.join('、')}`, `posed by ${picked.proposers.join(', ')}`) : ''].filter(Boolean).join(' · ');
+    box.append(
+      hero.canvas,
+      element('span', L(`第 ${picked.order} 位登舰 · 首次署名 ${(picked.first_at || '').slice(0, 10)}`, `#${picked.order} ABOARD · FIRST INSCRIBED ${(picked.first_at || '').slice(0, 10)}`), 'vc-label'),
+      element('p', formName(form), 'vc-target-title'),
+      element('p', L(
+        `${num(picked.works)} 道首解属于 ${each} 量级的这一族;${form.lead} 颗金珠各记 ${each} 道;线条按所解星系分色,虚线比例等于否证比例。`,
+        `${num(picked.works)} first solutions fall in the family for the ${each}s; ${form.lead} gold bead${form.lead > 1 ? 's' : ''} of ${each} each; lines are coloured by galaxy, dashed in proportion to disproofs.`
+      ), 'gnc-meta'),
+      element('p', L(`已证 ${num(picked.proved)} · 否证 ${num(picked.disproved)} · 跨 ${picked.galaxies.length} 个星系`,
+        `${num(picked.proved)} proved · ${num(picked.disproved)} disproved · across ${picked.galaxies.length} galax${picked.galaxies.length > 1 ? 'ies' : 'y'}`), 'gnc-meta'),
+      chips
+    );
+    if (asked) box.append(element('p', asked, 'gnc-meta'));
+    box.append(element('p', L(
+      '星空里已展开这位署名者的形式化星系:每道首解接到此前署名的最近一道,连成一棵树。',
+      'Their formal galaxy is now drawn in the sky: each first solution tied to the nearest one inscribed before it, as one tree.'
+    ), 'gnc-meta'));
+    const actions = element('div', '', 'gnc-actions');
+    const fold = element('button', L('收起形式化星系', 'Fold the formal galaxy'), 'gnc-trace-btn');
+    fold.type = 'button';
+    fold.addEventListener('click', () => pickCrew(picked.id));
+    actions.append(external(L('永久署名档案 ↗', 'Permanent profile ↗'), api.contributorUrl(lang, picked.id), 'gnc-link'), fold);
+    box.append(actions);
+    return box;
+  };
+  if (!picked && holoCam.vesselPose?.target) {
+    const target = holoCam.vesselPose.target;
+    const lines = frontierTargetLines(target);
+    const box = element('div', '', 'vc-target');
+    box.append(element('span', L('灯下的命题', 'UNDER THE LAMP'), 'vc-label'), element('p', lines[0], 'gnc-meta'), element('p', target.title, 'vc-target-title'));
+    box.append(external(target.status ? L('查看署名回执 ↗', 'See the inscription ↗') : L('去证明这道题 ↗', 'Prove this one ↗'), api.problemUrl(lang, target.id), 'gnc-link'));
+    parts.push(box);
+  }
+
+  const roster = element('div', '', 'vc-crew');
+  roster.append(element('span', L('在舰 · 点名字展开其形式化星系', 'ABOARD · PICK A NAME TO DRAW THEIR FORMAL GALAXY'), 'vc-label'));
+  for (const c of lean4human.crew.slice(0, CREW_SHOWN)) {
+    const rowEl = element('button', '', `vc-crew-row${picked?.id === c.id ? ' is-picked' : ''}`);
+    rowEl.type = 'button';
+    rowEl.setAttribute('aria-pressed', String(picked?.id === c.id));
+    rowEl.addEventListener('click', () => pickCrew(c.id));
+    rowEl.append(
+      formCanvas(c, 34, 34, true).canvas,
+      element('span', `@${c.login}`, 'vc-login'),
+      element('span', formShort(c.form), 'vc-knot'),
+      element('span', L(`${num(c.works)} 道`, `${num(c.works)}`), 'vc-works')
+    );
+    roster.append(rowEl);
+    if (picked?.id === c.id) roster.append(personBox());
+  }
+  const berth = external('', api.portalUrl(lang), 'vc-crew-row is-open');
+  berth.append(element('span', `#${lean4human.crew.length + 1}`, 'vc-berth'), element('span', L('待发泊位 · 你的第一道证明通过内核,小艇即从发射塔升空', 'Standing by · your craft launches when your first proof passes the kernel'), 'vc-berth-text'));
+  roster.append(berth);
+  roster.append(element('p', L(
+    '形态按首解数量级分族:1–9 莫比乌斯带 · 10–99 射影平面 · 100–999 克莱因瓶 · 1000 起 Hopf 纤维',
+    'Forms by order of magnitude: 1–9 Möbius band · 10–99 projective plane · 100–999 Klein bottle · 1000+ Hopf fibres'
+  ), 'vc-legend'));
+  parts.push(roster);
+  parts.push(external(L('带上你的 AI 或你的头脑 · 登舰 →', 'Bring your AI or your mind · Board →'), api.portalUrl(lang), 'vc-board'));
+  const scroll = card.scrollTop;
+  card.replaceChildren(...parts);
+  card.hidden = false;
+
+  const stage = $('#hive-board').getBoundingClientRect();
+  const cw = card.offsetWidth, ch = card.offsetHeight;
+  const maxLeft = stage.width - (stage.width >= 1120 ? 310 : 12) - cw;
+  if (picked) {
+    // Docked to the left, clear of the sky the constellation is drawn in.
+    card.style.left = `${Math.min(22, maxLeft)}px`;
+    card.style.top = '134px';
+    // Bring the picked name to the top, with its form and record below it.
+    const row = card.querySelector('.vc-crew-row.is-picked');
+    card.scrollTop = row ? Math.max(0, row.offsetTop - 10) : scroll;
+  } else {
+    const anchor = lean4human.cardHit || lean4human.screen?.ship || { x: stage.width / 2, y: stage.height / 2 };
+    let left = anchor.x + 48;
+    if (left > maxLeft) left = anchor.x - 48 - cw;
+    card.style.left = `${Math.max(12, Math.min(maxLeft, left))}px`;
+    card.style.top = `${Math.max(134, Math.min(stage.height - ch - 76, anchor.y - ch * 0.4))}px`;
+  }
+  if (!quiet) sciFiAudio.playGalaxy();
+}
+
+// ============================================================================
 // LIVE TRUTH DAG GROWTH
 // Newly frozen D5 modules observed on the truth repository grow as new stars in
 // their galaxy. A side window follows the new branches while the source lights
@@ -7864,7 +8736,7 @@ function drawHolo3DFrame(dt = 0.016) {
     };
     if (truthNebula.loaded) {
       const settledConjs = state.settledConjectures || conjectureRecords();
-      holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs);
+      holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs, frontierForEngine());
     }
     if (truthAtlasFull.loaded && holoCam.gl.syncFullAtlas) {
       holoCam.gl.syncFullAtlas(truthAtlasFull.data, themeIdx);
@@ -7897,6 +8769,8 @@ function drawHolo3DFrame(dt = 0.016) {
     const detail = holoCam.gl.growthDetail;
     detail.fill(0);
     for (const event of growthEvents) detail[event.cid + 1] = growthInsetOpacity(nowMs - event.start, event.timing);
+    holoCam.vesselPose = stepVessel(nowMs, stepDt, Boolean(galaxyFrame), w, h, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
+    holoCam.vesselCraft = stepLaunch(nowMs, holoCam.vesselPose);
     const fadeElapsed = nowMs - (holoCam.themeFadeStart || -99999);
     const exposure = (fadeElapsed >= 0 && fadeElapsed < 540)
       ? (0.28 + 0.72 * (1 - Math.pow(1 - fadeElapsed / 540, 3)))
@@ -7923,7 +8797,10 @@ function drawHolo3DFrame(dt = 0.016) {
       genesisCut: effectiveGenesisCut,
       ciLoad,
       scholarCount: outreachScholarCount(),
-      exposure
+      exposure,
+      vessel: holoCam.vesselPose,
+      tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2], scale: TOWER_SCALE } : null,
+      craft: [holoCam.vesselCraft, towerCraft()].filter(Boolean)
     });
     // Transparent 2D vector HUD canvas layered cleanly over WebGL2 output
     ctx.clearRect(0, 0, w, h);
@@ -8032,6 +8909,11 @@ function drawHolo3DFrame(dt = 0.016) {
         ctx.restore();
       }
     }
+  }
+
+  // 1C-2. LEAN4HUMAN FRONTIER VESSEL: lamp light, the proposition under it, crew signatures and name plate
+  if (useGL && holoCam.vesselPose) {
+    drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, holoCam.vesselPose, holoCam.vesselCraft, rightGutter > 0 ? w - rightGutter - 18 : w - 24, nowMs);
   }
 
   // 1D. CONSTELLATION HARP SILK TRAIL (Shift + Glide across sky stars!)
@@ -9521,6 +10403,7 @@ function drawHolo3DFrame(dt = 0.016) {
 function startHoloLoop() {
   if (holoCam.raf || /jsdom/i.test(navigator.userAgent || '')) return;
   loadTruthNebula();
+  loadLean4Human();
   triggerScanSweep();
   if (introCinema.active) startIntroCinema(performance.now());
   let prev;
@@ -9678,6 +10561,17 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
       return;
     }
     if (!state.focused && e.target === $('#holo-3d')) {
+      const boardBox = boardEl.getBoundingClientRect();
+      const vHit = vesselHitAt(e.clientX - boardBox.left, e.clientY - boardBox.top);
+      if (vHit) {
+        setHoveredLabel(null);
+        holoCam.hoveredGalaxy = null;
+        holoCam.hoveredLantern = null;
+        boardEl.style.cursor = 'pointer';
+        const hint = $('#hive-hover-hint');
+        if (hint) hint.textContent = vesselHint(vHit);
+        return;
+      }
       const rawHit = hitTowerAt(e.clientX, e.clientY);
       const hit = state.layer === 'galaxy' ? (holoCam.galaxyMainCid == null && rawHit === 'direction' ? 'direction' : null) : rawHit;
       if (e.pointerType !== 'touch') setHoveredLabel(hit);
@@ -9739,6 +10633,17 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
       }
     }
     if (!moved && !state.focused && e.target === $('#holo-3d')) {
+      const boardBox = boardEl.getBoundingClientRect();
+      const vHit = vesselHitAt(e.clientX - boardBox.left, e.clientY - boardBox.top);
+      if (vHit) {
+        closeGalaxyNodeCard();
+        openVesselCard(vHit);
+        return;
+      }
+      if (!$('#vessel-card')?.hidden) {
+        closeVesselCard();
+        return;
+      }
       const rawHit = hitTowerAt(e.clientX, e.clientY);
       const hit = state.layer === 'galaxy' ? (holoCam.galaxyMainCid == null && rawHit === 'direction' ? 'direction' : null) : rawHit;
       if (hit) {
@@ -10045,6 +10950,8 @@ for (const lookBtn of document.querySelectorAll('[data-look]')) {
 function applyLanguage(code) {
   const api = i18n();
   if (api) api.setLang(code);
+  renderVesselCta();
+  refreshVesselCard();
   renderHealth();
   renderMetrics();
   renderTicker();

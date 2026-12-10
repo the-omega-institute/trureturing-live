@@ -105,6 +105,7 @@ Both this deployment and the pinned template implement their automation core in 
 | Repository discovery, public task/run projection, publication index | Live `src/collect.rs` | `observatory collect` |
 | Heartbeat, source-cache reuse, public recovery, growth tracking, owned-pointer publication | Live `src/live.rs` and template `publication` | `observatory live` |
 | Published Truth DAG adaptation and three visualization artifacts | Live `src/nebula.rs` | `observatory sync-truth-nebula` |
+| Public Lean4Human catalogue: propositions, verdicts and inscribed discoverers for the mothership layer | Live `src/lean4human.rs` | `observatory sync-lean4human` |
 | Pages deployment-window decision | Live CLI and template `recent_successes` | `observatory pages-rate-gate` |
 | Health probes/model verdicts, scoped repair/template patch validation, publication decisions | Live `src/guard.rs` | `observatory caretaker`, `export-patch`, `verify-patch` |
 | Optional immutable read relay (unused by the page) | Live `src/reader.rs`, `api/live.rs` | Vercel function `/api/live` |
