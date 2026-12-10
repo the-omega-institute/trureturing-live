@@ -3537,7 +3537,8 @@ const lean4human = {
   nav: { at: 0, to: null, since: 0 }, queue: [], flight: null, docked: 0, burst: 0
 };
 const frontierApi = () => (typeof window !== 'undefined' ? window.Lean4HumanFrontier : null) || null;
-const LAUNCH_TOWER = [0, 0.02, 6.15];
+const LAUNCH_TOWER = [0, 0.0, 7.7];
+const TOWER_SCALE = 0.85;
 const CREW_SHOWN = 24;
 const crewSeenKey = 'trureturing-live.lean4human-crew.v1';
 const unit3 = v => {
@@ -3622,9 +3623,11 @@ const galaxyLabel = cid => {
   const cl = skyCluster(cid)?.cl;
   return cl ? (isEn() ? langGalaxyName(cl) : (cl.zh || cl.name)) : '';
 };
+// One hue per Truth DAG galaxy, for the strands and threads of discoverer galaxies.
+const GALAXY_HUES = [[124, 226, 244], [172, 152, 242], [249, 190, 110], [112, 230, 190], [122, 172, 250], [242, 152, 176], [236, 226, 190]];
 function galaxyInk(cid, isLight) {
-  const col = skyCluster(cid)?.col || [0.6, 0.85, 0.95];
-  return col.map(v => Math.round(Math.min(1, v * (isLight ? 0.55 : 1.05)) * 255));
+  const hue = GALAXY_HUES[cid] || GALAXY_HUES[0];
+  return isLight ? hue.map(v => Math.round(v * 0.52)) : hue;
 }
 
 // The mothership holds above a proposition, leaning away from its galaxy's centre.
@@ -3724,7 +3727,7 @@ function stepLaunch(nowMs, pose) {
     return null;
   }
   const e = u * u * (3 - 2 * u);
-  const p0 = [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + frontierApi().TOWER_TOP + 0.5, LAUNCH_TOWER[2]];
+  const p0 = [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.5) * TOWER_SCALE, LAUNCH_TOWER[2]];
   const p3 = pose.pos.map((v, i) => v + pose.dir[i] * pose.dock * pose.scale);
   const p1 = [p0[0], p0[1] + 4.2, p0[2]];
   const p2 = p3.map((v, i) => v - pose.dir[i] * 2.4 - (i === 1 ? 1.6 : 0));
@@ -3817,10 +3820,22 @@ function drawCrewGalaxies(ctx, t, isLight, gold, alpha, maxSafeX, h, still, scre
       const x1 = x * cs - z * sn, z1 = x * sn + z * cs;
       return gl.project(centre[0] + x1 * size, centre[1] + (y * ct - z1 * st) * size, centre[2] + (y * st + z1 * ct) * size);
     };
-    const segs = Math.min(220, 64 + 26 * (c.link.a + c.link.b));
+    const reach = Math.max(14, mid.s * size * (1 + api.TUBE));
+    // A soft disc in the hue of the galaxy they have solved most in.
+    const halo = ctx.createRadialGradient(mid.x, mid.y, 0, mid.x, mid.y, reach * 1.25);
+    halo.addColorStop(0, rgba(galaxyInk(c.home, isLight), (isLight ? 0.10 : 0.16) * alpha));
+    halo.addColorStop(1, rgba(galaxyInk(c.home, isLight), 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mid.x, mid.y, reach * 1.25, 0, Math.PI * 2);
+    ctx.fill();
+    // Dense links are drawn finer, so the weave stays readable.
+    const density = c.link.n * (c.link.a + c.link.b);
+    const fine = clamp01((density - 12) / 60);
+    const segs = Math.min(260, 64 + 26 * (c.link.a + c.link.b));
     c.galaxies.forEach(([cid, n], k) => {
-      ctx.strokeStyle = rgba(galaxyInk(cid, isLight), (hovered || lit ? 0.95 : isLight ? 0.78 : 0.60) * alpha);
-      ctx.lineWidth = hovered || lit ? 1.3 : 0.85;
+      ctx.strokeStyle = rgba(galaxyInk(cid, isLight), (hovered || lit ? 0.95 : (isLight ? 0.80 : 0.66) - fine * 0.22) * alpha);
+      ctx.lineWidth = (hovered || lit ? 1.25 : 0.9) - fine * 0.4;
       ctx.beginPath();
       for (let i = 0; i <= segs; i++) {
         const p = at(k, (i / segs) * Math.PI * 2);
@@ -3828,14 +3843,14 @@ function drawCrewGalaxies(ctx, t, isLight, gold, alpha, maxSafeX, h, still, scre
         if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
       }
       ctx.stroke();
-      const beads = Math.min(n, 16);
+      const beads = Math.min(n, 12);
+      const dot = 1.3 - fine * 0.4;
       ctx.fillStyle = rgba(gold, 0.95 * alpha);
       for (let b = 0; b < beads; b++) {
         const p = at(k, api.bead(b + k * 5));
-        if (p) ctx.fillRect(p.x - 1.3, p.y - 1.3, 2.6, 2.6);
+        if (p) ctx.fillRect(p.x - dot, p.y - dot, dot * 2, dot * 2);
       }
     });
-    const reach = Math.max(14, mid.s * size * (1 + api.TUBE));
     if (index < 9 || hovered || lit) {
       ctx.font = '600 9.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
@@ -3975,7 +3990,11 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.arc(ship.x, ship.y, 14 + since * ship.s * pose.scale * 1.4, 0, Math.PI * 2);
       ctx.stroke();
     }
-    const capY = ship.y - Math.max(34, ship.s * pose.scale * 0.80);
+    // The caption sits past the stern, on the side away from the lamp.
+    const stern = gl.project(pose.pos[0] - pose.dir[0] * pose.scale * 1.25, pose.pos[1] - pose.dir[1] * pose.scale * 1.25, pose.pos[2] - pose.dir[2] * pose.scale * 1.25) || ship;
+    const away = Math.hypot(stern.x - ship.x, stern.y - ship.y) || 1;
+    const capX = Math.max(96, Math.min(maxSafeX - 96, stern.x + ((stern.x - ship.x) / away) * 30));
+    const capY = Math.max(100, stern.y + ((stern.y - ship.y) / away) * 22);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
@@ -3984,22 +4003,22 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
     ctx.globalAlpha = A;
     ctx.font = '700 11px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
     const name = L('◈ LEAN4HUMAN 母舰', '◈ LEAN4HUMAN MOTHERSHIP');
-    ctx.strokeText(name, ship.x, capY);
+    ctx.strokeText(name, capX, capY);
     ctx.fillStyle = rgba(gold, 0.96);
-    ctx.fillText(name, ship.x, capY);
+    ctx.fillText(name, capX, capY);
     ctx.font = '500 8.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
     ctx.lineWidth = 2.6;
     const sub = L(`${lean4human.docked} 人在舰 · 点击登舰`, `${lean4human.docked} ABOARD · CLICK TO BOARD`);
-    ctx.strokeText(sub, ship.x, capY + 12.5);
+    ctx.strokeText(sub, capX, capY + 12.5);
     ctx.fillStyle = rgba(gold, isLight ? 0.78 : 0.70);
-    ctx.fillText(sub, ship.x, capY + 12.5);
+    ctx.fillText(sub, capX, capY + 12.5);
     ctx.globalAlpha = 1;
     if (A > 0.4) screen.ship = { x: ship.x, y: ship.y, r: Math.max(34, ship.s * pose.scale * 1.05) };
   }
 
   // 5. The launch tower's caption on the station.
   if (holoCam.stationAlpha > 0.5) {
-    const top = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1] + api.TOWER_TOP + 0.5, LAUNCH_TOWER[2]);
+    const top = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (api.TOWER_TOP + 0.5) * TOWER_SCALE, LAUNCH_TOWER[2]);
     const foot = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1], LAUNCH_TOWER[2]);
     if (top && foot && top.x < maxSafeX - 40) {
       ctx.globalAlpha = holoCam.stationAlpha;
@@ -8579,7 +8598,7 @@ function drawHolo3DFrame(dt = 0.016) {
       scholarCount: outreachScholarCount(),
       exposure,
       vessel: holoCam.vesselPose,
-      tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2] } : null,
+      tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2], scale: TOWER_SCALE } : null,
       craft: holoCam.vesselCraft ? [holoCam.vesselCraft] : []
     });
     // Transparent 2D vector HUD canvas layered cleanly over WebGL2 output

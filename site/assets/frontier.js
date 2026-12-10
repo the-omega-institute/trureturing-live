@@ -117,7 +117,7 @@ const Lean4HumanFrontier = (() => {
   function link(works, galaxies) {
     const n = Math.max(1, galaxies);
     const [a, b] = LADDER[Math.min(LADDER.length - 1, Math.floor(Math.log2(Math.max(1, works))))];
-    return { n, a, b, crossings: n * b * (n * a - 1), radius: 0.30 + Math.min(1, Math.log10(1 + works) / 3.2) * 0.46 };
+    return { n, a, b, crossings: n * b * (n * a - 1), radius: 0.30 + Math.min(1, Math.log10(1 + works) / 3.2) * 0.72 };
   }
   // Point of component k at parameter phi in [0, 2π), on a torus of major radius 1 about the y axis.
   // The meridian shift 2πk/(n·a) puts the n components on n distinct curves.
@@ -132,8 +132,8 @@ const Lean4HumanFrontier = (() => {
   // Each discoverer's galaxy orbits the Truth DAG galaxy they have solved most in, outside its rim.
   function orbit(profile, center, slot) {
     const h = hash(String(profile.id));
-    const angle = unit(h, 0x51ed) * TAU + slot * 2.399963229728653;
-    const radius = 0.455 + (slot % 3) * 0.035;
+    const angle = 0.9 + profile.home * 1.7 + slot * 2.399963229728653;
+    const radius = 0.47 + (slot % 3) * 0.04;
     return {
       at: [center[0] / 1000 + Math.cos(angle) * radius, center[1] / 1000 + 0.05, center[2] / 1000 + Math.sin(angle) * radius],
       tilt: 0.5 + unit(h, 0x1656) * 0.7,
@@ -202,7 +202,7 @@ const Lean4HumanFrontier = (() => {
   // cones through its end events; a hyperboloid drum woven from light rays; one docked craft per
   // discoverer. More discoverers add diamonds to the keel and rays to the drum.
   const PHI = (1 + Math.sqrt(5)) / 2;
-  const STERN = -1.05, KEEL = 0.98;
+  const STERN = -1.0, KEEL = 0.84;
   function vessel(crew, docked) {
     const hull = [], light = [];
     const diamonds = Math.min(11, 6 + Math.floor(Math.log2(1 + crew)));
@@ -218,27 +218,28 @@ const Lean4HumanFrontier = (() => {
     revolve(light, along, [[nose - 0.02, 0], [nose + 0.035, 0.05], [nose + 0.09, 0]], 6, 3);
 
     const drum = { ...along, o: [STERN + KEEL / 2, 0, 0] };
-    const waist = 0.64, half = 0.28, rim = Math.hypot(waist, half);
-    rulings(hull, drum, waist, 1, -half, half, 14 + 2 * Math.min(crew, 13), 0.008, 2);
-    ring(light, drum, -half, rim, 0.012, 48, 4);
-    ring(light, drum, half, rim, 0.012, 48, 4);
+    const waist = 0.47, half = 0.40, rim = Math.hypot(waist, half);
+    rulings(hull, drum, waist, 1, -half, half, 12 + 2 * Math.min(crew, 12), 0.007, 2);
+    ring(light, drum, -half, rim, 0.010, 48, 4);
+    ring(light, drum, half, rim, 0.010, 48, 4);
+    ring(hull, drum, 0, waist, 0.008, 40, 2);
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * TAU;
-      strut(hull, at(drum, 0, KEEL / 2, angle), at(drum, 0, waist, angle), 0.012, 2);
+      strut(hull, at(drum, 0, KEEL / 2 - 0.01, angle), at(drum, 0, waist, angle), 0.010, 2);
     }
     // Bell nozzle: the same hyperboloid, opening astern from a narrow throat.
-    const bell = [-0.36, -0.27, -0.18, -0.10, -0.04, 0].map(t => [STERN + t, Math.hypot(0.06, t)]);
+    const bell = [-0.24, -0.17, -0.11, -0.06, -0.02, 0].map(t => [STERN + t, Math.hypot(0.05, t)]);
     revolve(hull, along, bell, 12, 2);
-    revolve(light, along, [[STERN - 0.30, 0], [STERN - 0.20, 0.09], [STERN - 0.10, 0]], 6, 3);
+    revolve(light, along, [[STERN - 0.20, 0], [STERN - 0.13, 0.06], [STERN - 0.06, 0]], 6, 3);
     // Docked craft, on the forward rim first and then the aft one, spaced by the golden angle.
     for (let k = 0; k < Math.min(docked, 72); k++) {
-      const port = at(drum, k < 36 ? half : -half, rim + 0.05, k * 2.399963229728653);
-      revolve(light, { ...along, o: port }, [[-0.085, 0], [0, 0.05], [0.085, 0]], 4, 3);
+      const port = at(drum, k < 36 ? half : -half, rim + 0.045, k * 2.399963229728653);
+      revolve(light, { ...along, o: port }, [[-0.075, 0], [0, 0.042], [0.075, 0]], 4, 3);
     }
     return { hull, light, nose: nose + 0.09, dock: STERN + KEEL / 2 };
   }
   // Size of the mothership and pace of its patrol, both growing with the number of discoverers.
-  const vesselScale = crew => 1.45 + 0.12 * Math.log2(1 + crew);
+  const vesselScale = crew => 1.15 + 0.11 * Math.log2(1 + crew);
   const tempo = crew => 1 + 0.035 * Math.min(crew, 60);
 
   // Launch tower on the station, y up: a hyperboloid lattice of straight members.
