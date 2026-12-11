@@ -2754,7 +2754,6 @@
 
         // Lean4Human: launch tower on the station, mothership among the galaxies, craft in flight.
         if (this.geo.tower) {
-          const hull = isMatrix ? [0.13, 1.0, 0.48] : (isLight ? [0.20, 0.50, 0.58] : [0.62, 0.86, 0.94]);
           const lamp = isMatrix ? [0.66, 1.0, 0.46] : (isLight ? [0.72, 0.46, 0.08] : this.geo.tints.amber);
           if (tower && stationAlpha > 0.04) {
             const ts = tower.scale || 1;
