@@ -2,6 +2,7 @@ pub mod collect;
 pub mod guard;
 pub mod lean4human;
 pub mod live;
+pub mod mathesis;
 pub mod nebula;
 pub mod reader;
 use serde_json::Value;

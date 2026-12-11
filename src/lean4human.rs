@@ -308,6 +308,15 @@ fn collect(
         REPORTS_VERIFIED_AFTER,
         read,
     )?;
+    match crate::mathesis::collect(&pages, REPORTS_VERIFIED_AFTER, started, read) {
+        Ok(papers) => view["mathesis"] = papers,
+        Err(error) => {
+            eprintln!("Mathesis paper projection unavailable: {error:#}");
+            if let Some(prior) = previous.get("mathesis") {
+                view["mathesis"] = prior.clone();
+            }
+        }
+    }
     Ok(view)
 }
 
@@ -333,7 +342,31 @@ fn refresh(started: &str, read: &impl Fn(&str) -> Result<Value>) -> Result<Value
 
 pub fn sync(output: &Path) -> Result<()> {
     let api = GithubApi::new(String::new(), 0, None)?;
+    let mathesis = reqwest::blocking::Client::builder()
+        .user_agent("trureturing-live/Mathesis-links")
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
     let view = refresh(&now(), &|url| {
+        if url.starts_with(crate::mathesis::ORIGIN) {
+            use std::io::Read;
+            let response = mathesis.get(url).send()?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND
+                && url.contains("/external-progress?")
+            {
+                return Ok(Value::Null);
+            }
+            let mut body = Vec::new();
+            const MAX_RESPONSE: u64 = 32 * 1024 * 1024;
+            response
+                .error_for_status()?
+                .take(MAX_RESPONSE + 1)
+                .read_to_end(&mut body)?;
+            ensure!(
+                body.len() as u64 <= MAX_RESPONSE,
+                "Mathesis response exceeds bound"
+            );
+            return Ok(serde_json::from_slice(&body)?);
+        }
         Ok(serde_json::from_slice(&api.public_bytes(url, PAGE_BYTES)?)?)
     })?;
     store::atomic_json(&output.join("lean4human.v1.json"), &view)?;

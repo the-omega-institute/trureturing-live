@@ -590,6 +590,17 @@ pub fn sync(output: &Path) -> Result<()> {
         .filter(|d| d["library"] == "trureturing")
         .filter_map(|d| d["module"].as_str())
         .map(|m| m.replace('.', "/"))
+        .chain(
+            rows(&ledger["mathesis"]["papers"])
+                .iter()
+                .filter_map(|paper| {
+                    let source = &paper["source"];
+                    (source["revision"] == graph["source_snapshot"]["source_commit"])
+                        .then(|| source["module"].as_str())
+                        .flatten()
+                        .map(str::to_owned)
+                }),
+        )
         .collect();
     let (nebula, details, full) = build_for_modules(&manifest, &layout, &graph, &modules)?;
     for (name, value) in [
