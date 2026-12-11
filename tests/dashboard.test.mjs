@@ -1517,3 +1517,28 @@ test('embedded GitHub views cache separately by language and refresh their curre
     assert.equal(requests,2,'each language reuses only its own rendered cache');
   }finally{dom.window.close();}
 });
+
+test('a citing proposition opens its real module and the module links back to that proposition', async () => {
+  const {dom,win,doc} = await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
+    win.initTruthNebulaData({stars:[[0,0,0,0,0,1,0]],clusters:[{id:0,name:'A',center:[0,0,0]}],
+      proof_modules:{'D5/X':0},edges:[],truth_release_digest:'fixture'});
+    const id='L4H-1-new', sha='1'.repeat(40), revision='2'.repeat(40);
+    win.initLean4Human({synced_at:'2026-12-11T14:00:00Z',counts:{unproved:0},
+      problems:[[id,1,0,'New proposition',-1,'','','']],discoverers:[],
+      first_solution_use:{reports:{[id]:{proofSha:sha,libraryUse:{libraries:[{name:'trureturing',revision}],
+        declarations:[{library:'trureturing',module:'D5.X',name:'D5.X.result'}]}}}}});
+    win.openLitProblem(0,{x:130,y:200});
+    const card=doc.getElementById('galaxy-node-card');
+    const action=card.querySelector('.gnc-trace-btn');
+    assert.equal(card.querySelector('h3').textContent,'New proposition');
+    assert.ok(action.textContent.endsWith('D5/X'));
+    action.click();
+    await settle();
+    const reverse=card.querySelector('.gnc-trace-btn');
+    assert.ok(reverse.textContent.includes(id));
+    reverse.click();
+    assert.equal(card.querySelector('h3').textContent,'New proposition');
+  } finally { dom.window.close(); }
+});

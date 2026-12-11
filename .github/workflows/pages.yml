@@ -57,12 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .build/release/observatory collect
-      - name: Sync published Truth DAG artifacts in Rust
-        run: .build/release/observatory sync-truth-nebula
-        continue-on-error: true
       - name: Sync the public Lean4Human ledger in Rust
         run: .build/release/observatory sync-lean4human
-        continue-on-error: true
+      - name: Sync published Truth DAG artifacts in Rust
+        run: .build/release/observatory sync-truth-nebula
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

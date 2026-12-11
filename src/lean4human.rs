@@ -160,34 +160,182 @@ pub fn project(overview: &Value, pages: &[Value], synced_at: &str) -> Result<Val
     }))
 }
 
-pub fn sync(output: &Path) -> Result<()> {
-    let api = GithubApi::new(String::new(), 0, None)?;
-    let read = |url: &str| -> Result<Value> {
-        Ok(serde_json::from_slice(&api.public_bytes(url, PAGE_BYTES)?)?)
+const FRONTIER_URL: &str = "https://live.trureturing.org/data/lean4human.v1.json";
+// Production run 48770963057 first verified the Lean4Human libraryUse release at this time.
+const REPORTS_VERIFIED_AFTER: &str = "2026-12-11T11:31:20Z";
+const DETAIL_SOURCE: &str = "https://lean4human.org/api/v1/problems/{problemId}";
+
+fn proof_sha(v: &Value) -> Result<&str> {
+    let s = text(v);
+    ensure!(
+        s.len() == 40
+            && s.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "invalid inscription proofSha"
+    );
+    Ok(s)
+}
+
+fn new_report(
+    id: &str,
+    entry: &Value,
+    status: &str,
+    read: &impl Fn(&str) -> Result<Value>,
+) -> Result<Value> {
+    let sha = proof_sha(&entry["proofSha"])?;
+    let (bucket, cursor, parameter) = if status == "proved" {
+        ("proofs", "nextProofBefore", "proofBefore")
+    } else {
+        ("disproofs", "nextDisproofBefore", "disproofBefore")
     };
-    let overview = read(&format!("{ORIGIN}/api/v1/problems/overview")).unwrap_or(Value::Null);
+    let base = format!("{ORIGIN}/api/v1/problems/{id}");
+    let mut url = base.clone();
+    let mut before = String::new();
+    loop {
+        let page = read(&url)?;
+        ensure!(page["problemId"] == id, "mismatched detail for {id}");
+        if let Some(proof) = rows(&page[bucket]).iter().find(|p| p["proofSha"] == sha) {
+            let report = &proof["libraryUse"];
+            if !report.is_null() {
+                ensure!(
+                    report["libraries"].is_array()
+                        && report["declarations"].is_array()
+                        && report["total"].is_u64()
+                        && report["complete"].is_boolean(),
+                    "invalid libraryUse for {id}"
+                );
+            }
+            return Ok(
+                json!({"proofSha":sha,"verifiedAt":entry["verifiedAt"],"libraryUse":report}),
+            );
+        }
+        let next = proof_sha(&page[cursor])?;
+        ensure!(
+            next > sha && (before.is_empty() || next < before.as_str()),
+            "catalog inscription missing from {id} details"
+        );
+        before = next.to_string();
+        url = format!("{base}?{parameter}={before}");
+    }
+}
+
+fn project_reports(
+    pages: &[Value],
+    previous: &Value,
+    start: &str,
+    read: &impl Fn(&str) -> Result<Value>,
+) -> Result<Value> {
+    let start_at = chrono::DateTime::parse_from_rfc3339(start)?;
+    let mut reports = BTreeMap::new();
+    for p in pages.iter().flat_map(|page| rows(&page["problems"])) {
+        let entry = &p["inscription"];
+        let Some(verified) = entry["verifiedAt"].as_str() else {
+            continue;
+        };
+        if chrono::DateTime::parse_from_rfc3339(verified)? <= start_at {
+            continue;
+        }
+        let id = text(&p["problemId"]);
+        ensure!(valid_problem_id(id), "unexpected problem identifier");
+        let sha = proof_sha(&entry["proofSha"])?;
+        let status = text(&p["status"]);
+        if !matches!(status, "proved" | "disproved") || reports.contains_key(id) {
+            continue;
+        }
+        let old = &previous["reports"][id];
+        let report = if old["proofSha"] == sha
+            && old["verifiedAt"] == verified
+            && old.get("libraryUse").is_some()
+        {
+            old.clone()
+        } else {
+            new_report(id, entry, status, read)?
+        };
+        reports.insert(id, report);
+    }
+    let edges: usize = reports
+        .values()
+        .map(|r| {
+            rows(&r["libraryUse"]["declarations"])
+                .iter()
+                .filter(|d| d["library"] == "trureturing")
+                .count()
+        })
+        .sum();
+    Ok(
+        json!({"verified_after":start,"source":DETAIL_SOURCE,"declaration_edges":edges,"reports":reports}),
+    )
+}
+
+fn collect(
+    previous: &Value,
+    started: &str,
+    read: &impl Fn(&str) -> Result<Value>,
+) -> Result<Value> {
+    let overview = read(&format!("{ORIGIN}/api/v1/problems/overview"))?;
     // The catalog lists one status per query; read all three with their own cursors.
     let mut pages = vec![];
     for status in ["unproved", "proved", "disproved"] {
         let mut cursor = String::new();
-        for _ in 0..MAX_PAGES {
+        for page_index in 0..MAX_PAGES {
             let url = if cursor.is_empty() {
-                format!("{ORIGIN}/api/v1/problems?status={status}")
+                format!("{ORIGIN}/api/v1/problems?status={status}&limit=50")
             } else {
-                format!("{ORIGIN}/api/v1/problems?status={status}&before={cursor}")
+                format!("{ORIGIN}/api/v1/problems?status={status}&limit=50&before={cursor}")
             };
             let page = read(&url)?;
+            ensure!(
+                page["problems"].is_array() && page.get("nextBefore").is_some(),
+                "invalid catalog page"
+            );
             let next = text(&page["nextBefore"]).to_owned();
             pages.push(page);
             if next.is_empty() {
                 break;
             }
             ensure!(valid_problem_id(&next), "unexpected catalog cursor");
-            ensure!(next != cursor, "catalog cursor did not advance");
+            ensure!(
+                page_index + 1 < MAX_PAGES && (cursor.is_empty() || next < cursor),
+                "catalog pagination did not finish"
+            );
             cursor = next;
         }
     }
-    let view = project(&overview, &pages, &now())?;
+    let mut view = project(&overview, &pages, started)?;
+    view["first_solution_use"] = project_reports(
+        &pages,
+        &previous["first_solution_use"],
+        REPORTS_VERIFIED_AFTER,
+        read,
+    )?;
+    Ok(view)
+}
+
+fn refresh(started: &str, read: &impl Fn(&str) -> Result<Value>) -> Result<Value> {
+    // Rebuilds start from a fresh checkout. Only the last published frontier has the latest receipts.
+    let previous = read(FRONTIER_URL)?;
+    ensure!(
+        previous["schema"] == "trureturing.lean4human-frontier.v1"
+            && !rows(&previous["problems"]).is_empty(),
+        "invalid published frontier"
+    );
+    match collect(&previous, started, read) {
+        Ok(view) => Ok(view),
+        Err(err) => {
+            eprintln!(
+                "Retaining published Lean4Human frontier from {}: {err:#}",
+                previous["synced_at"]
+            );
+            Ok(previous)
+        }
+    }
+}
+
+pub fn sync(output: &Path) -> Result<()> {
+    let api = GithubApi::new(String::new(), 0, None)?;
+    let view = refresh(&now(), &|url| {
+        Ok(serde_json::from_slice(&api.public_bytes(url, PAGE_BYTES)?)?)
+    })?;
     store::atomic_json(&output.join("lean4human.v1.json"), &view)?;
     println!(
         "Lean4Human frontier: {} propositions, {} discoverers",
@@ -209,6 +357,67 @@ mod tests {
                 json!({"verifiedAt": at, "author": {"githubId": gid, "login": login}});
         }
         p
+    }
+
+    #[test]
+    fn new_first_solutions_read_the_matching_report_once_and_skip_old_inscriptions() {
+        let sha = "1".repeat(40);
+        let mut fresh = problem(
+            "L4H-1-fresh",
+            "disproved",
+            "",
+            Some(("7", "a", "2026-12-11T14:00:02Z")),
+        );
+        fresh["inscription"]["proofSha"] = json!(sha);
+        let old = problem(
+            "L4H-2-old",
+            "proved",
+            "",
+            Some(("7", "a", "2026-12-11T14:00:00Z")),
+        );
+        let pages = [json!({"problems":[old,fresh]})];
+        let report = json!({"libraries":[{"name":"trureturing","revision":"3".repeat(40)}],
+            "declarations":[{"library":"trureturing","module":"D5.X","name":"D5.X.use"}],
+            "total":7,"complete":false});
+        let mut calls = std::cell::RefCell::new(Vec::new());
+        let read = |url: &str| {
+            calls.borrow_mut().push(url.to_owned());
+            ensure!(url.ends_with("/L4H-1-fresh"), "unexpected detail");
+            Ok(
+                json!({"problemId":"L4H-1-fresh", "disproofs":[{"proofSha":"2".repeat(40)},{"proofSha":sha,"libraryUse":report}]}),
+            )
+        };
+        let bound = "2026-12-11T14:00:00Z";
+        let view = project_reports(&pages, &Value::Null, bound, &read).unwrap();
+        assert_eq!(calls.get_mut().len(), 1);
+        assert_eq!(view["declaration_edges"], 1);
+        assert_eq!(view["reports"]["L4H-1-fresh"]["libraryUse"], report);
+        let reused =
+            project_reports(&pages, &view, bound, &|_| anyhow::bail!("duplicate detail")).unwrap();
+        assert_eq!(view, reused);
+        assert!(
+            project_reports(&pages, &Value::Null, bound, &|_| anyhow::bail!(
+                "upstream down"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn source_outage_preserves_the_published_data_and_its_timestamp() {
+        let original = json!({"schema":"trureturing.lean4human-frontier.v1","synced_at":"last success",
+            "problems":[["L4H-1-fresh"]],"first_solution_use":{"reports":{},"declaration_edges":0}});
+        let read = |url: &str| {
+            ensure!(url == FRONTIER_URL, "catalog unavailable");
+            Ok(original.clone())
+        };
+        assert_eq!(refresh("2026-12-11T14:00:01Z", &read).unwrap(), original);
+        assert!(
+            refresh("2026-12-11T14:00:01Z", &|_| anyhow::bail!(
+                "last publication unavailable"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

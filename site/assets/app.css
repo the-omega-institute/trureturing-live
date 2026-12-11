@@ -606,6 +606,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 }
 
 .galaxy-node-card {
+  max-height: 64vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   position: absolute;
   z-index: 14;
   box-sizing: border-box;

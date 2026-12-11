@@ -162,6 +162,15 @@ fn anchor(name: &str, cid: usize, n: usize) -> (i64, i64, i64, String, String) {
     (x, y, z, zh.into(), en.into())
 }
 pub fn build(manifest: &Value, layout: &Value, graph: &Value) -> Result<(Value, Value, Value)> {
+    build_for_modules(manifest, layout, graph, &BTreeSet::new())
+}
+
+fn build_for_modules(
+    manifest: &Value,
+    layout: &Value,
+    graph: &Value,
+    modules: &BTreeSet<String>,
+) -> Result<(Value, Value, Value)> {
     let g = Graph::new(layout, graph)?;
     let n = g.nodes.len();
     let mut pools: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -279,7 +288,15 @@ pub fn build(manifest: &Value, layout: &Value, graph: &Value) -> Result<(Value, 
         }
         selected.extend(picked);
     }
-    let selected: Vec<_> = selected.into_iter().take(3000).collect();
+    let mut sampled: BTreeSet<_> = selected.into_iter().take(3000).collect();
+    let cited: Vec<_> = g
+        .truth
+        .iter()
+        .copied()
+        .filter(|i| modules.contains(text(&g.nodes[*i][0])))
+        .collect();
+    sampled.extend(&cited);
+    let selected: Vec<_> = sampled.into_iter().collect();
     let index: BTreeMap<_, _> = selected.iter().enumerate().map(|(j, i)| (*i, j)).collect();
     let max_layer = selected
         .iter()
@@ -429,7 +446,14 @@ pub fn build(manifest: &Value, layout: &Value, graph: &Value) -> Result<(Value, 
             ])
         })
         .collect::<Vec<_>>();
-    let nebula = json!({"schema_version":"trureturing-truth-nebula.v1","source_commit":source,"truth_release_digest":release,"counts":{"total_nodes":n,"truth_nodes":g.truth.len(),"truth_edges":g.edges.len(),"sampled_stars":stars.len(),"sampled_edges":edges.len(),"cluster_links":links.len(),"tiers":tiers},"clusters":clusters,"cluster_links":links,"stars":stars,"edges":edges});
+    let mut nebula = json!({"schema_version":"trureturing-truth-nebula.v1","source_commit":source,"truth_release_digest":release,"counts":{"total_nodes":n,"truth_nodes":g.truth.len(),"truth_edges":g.edges.len(),"sampled_stars":stars.len(),"sampled_edges":edges.len(),"cluster_links":links.len(),"tiers":tiers},"clusters":clusters,"cluster_links":links,"stars":stars,"edges":edges});
+    if !modules.is_empty() {
+        let module_stars: BTreeMap<_, _> = cited
+            .iter()
+            .map(|i| (text(&g.nodes[*i][0]), index[i]))
+            .collect();
+        nebula["proof_modules"] = json!(module_stars);
+    }
     let details = json!({"schema_version":"trureturing-truth-nebula-details.v1","source_commit":source,"truth_release_digest":release,"stars":details});
     let mut axes: [Vec<f64>; 3] =
         std::array::from_fn(|j| g.truth.iter().map(|i| g.positions[*i][j]).collect());
@@ -557,7 +581,17 @@ pub fn sync(output: &Path) -> Result<()> {
     };
     let layout = read("layout")?;
     let graph = read("graph")?;
-    let (nebula, details, full) = build(&manifest, &layout, &graph)?;
+    let ledger: Value = store::read_json(&output.join("lean4human.v1.json"))?;
+    let modules = ledger["first_solution_use"]["reports"]
+        .as_object()
+        .into_iter()
+        .flat_map(|r| r.values())
+        .flat_map(|r| rows(&r["libraryUse"]["declarations"]))
+        .filter(|d| d["library"] == "trureturing")
+        .filter_map(|d| d["module"].as_str())
+        .map(|m| m.replace('.', "/"))
+        .collect();
+    let (nebula, details, full) = build_for_modules(&manifest, &layout, &graph, &modules)?;
     for (name, value) in [
         ("truth-nebula-details.v1.json", details),
         ("truth-nebula.v1.json", nebula),
