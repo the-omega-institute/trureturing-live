@@ -161,6 +161,8 @@ pub fn project(overview: &Value, pages: &[Value], synced_at: &str) -> Result<Val
 }
 
 const FRONTIER_URL: &str = "https://live.trureturing.org/data/lean4human.v1.json";
+// Production run 48770963057 first verified the Lean4Human libraryUse release at this time.
+const REPORTS_VERIFIED_AFTER: &str = "2026-12-11T11:31:20Z";
 const DETAIL_SOURCE: &str = "https://lean4human.org/api/v1/problems/{problemId}";
 
 fn proof_sha(v: &Value) -> Result<&str> {
@@ -300,11 +302,12 @@ fn collect(
         }
     }
     let mut view = project(&overview, &pages, started)?;
-    let since = previous["first_solution_use"]["verified_after"]
-        .as_str()
-        .unwrap_or(started);
-    view["first_solution_use"] =
-        project_reports(&pages, &previous["first_solution_use"], since, read)?;
+    view["first_solution_use"] = project_reports(
+        &pages,
+        &previous["first_solution_use"],
+        REPORTS_VERIFIED_AFTER,
+        read,
+    )?;
     Ok(view)
 }
 
