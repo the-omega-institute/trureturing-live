@@ -351,38 +351,6 @@ const Lean4HumanFrontier = (() => {
       }
     }
   }
-  function ring(out, frame, t, radius, minor, segs, mat) {
-    for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * TAU, a1 = ((i + 1) / segs) * TAU;
-      for (let j = 0; j < 5; j++) {
-        const v0 = (j / 5) * TAU, v1 = ((j + 1) / 5) * TAU;
-        const p = (a, v) => at(frame, t + minor * Math.sin(v), radius + minor * Math.cos(v), a);
-        out.push([[p(a0, v0), p(a1, v0), p(a1, v1), p(a0, v1)], mat]);
-      }
-    }
-  }
-  function strut(out, a, b, width, mat) {
-    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const len = Math.hypot(d[0], d[1], d[2]) || 1;
-    const f = d.map(x => x / len);
-    const ref = Math.abs(f[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    const u0 = cross(f, ref), ul = Math.hypot(u0[0], u0[1], u0[2]);
-    const u = u0.map(x => x / ul);
-    revolve(out, { o: a, f, u, v: cross(f, u) }, [[0, width], [len, width]], 4, mat);
-  }
-  // Straight rulings of the one-sheeted hyperboloid r² = waist² + (slope·t)². Both families of
-  // lines lie in the surface.
-  function rulings(out, frame, waist, slope, t0, t1, count, width, mat) {
-    for (const hand of [-1, 1]) {
-      for (let i = 0; i < count; i++) {
-        const angle = (i / count) * TAU;
-        const point = t => frame.o.map((c, k) => c + frame.f[k] * t
-          + frame.u[k] * (waist * Math.cos(angle) - hand * slope * t * Math.sin(angle))
-          + frame.v[k] * (waist * Math.sin(angle) + hand * slope * t * Math.cos(angle)));
-        strut(out, point(t0), point(t1), width, mat);
-      }
-    }
-  }
   // The mothership is a honeycomb of truncated octahedra, the cell that fills space on the
   // body-centred cubic lattice. Every discoverer has one cell; a craft is one cell, and it docks
   // by taking the next place in the lattice. Cells are bevelled like the station's sculptures:
@@ -503,29 +471,47 @@ const Lean4HumanFrontier = (() => {
   }
   const tempo = crew => 1 + 0.035 * Math.min(crew, 60);
 
-  // Launch tower on the station, y up: the station's plinth, a hyperboloid lattice of straight
-  // members, and a cradle ring that holds the next craft.
+  // Launch tower on the station, y up, built like the station's sculptures. The shaft is a
+  // faceted hyperboloid: hexagonal rings on the hyperboloid's profile, each turned 30° from the
+  // one below, joined by triangles. Collars with an inlaid ring divide it into four tiers, one
+  // for each act a proposition passes through on the way to an inscription, and a cup at the
+  // top holds the craft standing by.
   const TOWER_TOP = 2.0;
+  const TOWER_TIERS = 4;
   function tower() {
-    const frame = [], light = [];
-    revolve(frame, upright, [[0, 0.74], [0.09, 0.64]], 6, 0, Math.PI / 6);
-    revolve(frame, upright, [[0.09, 0.64], [0.09, 0]], 6, 0, Math.PI / 6);
-    revolve(frame, upright, [[0.09, 0.54], [0.15, 0.50]], 6, 2, Math.PI / 6);
-    revolve(frame, upright, [[0.15, 0.50], [0.15, 0]], 6, 2, Math.PI / 6);
-    const foot = 0.15, waistAt = 1.32, waist = 0.15, slope = Math.sqrt(0.40 ** 2 - waist ** 2) / (waistAt - foot);
-    const lattice = { ...upright, o: [0, waistAt, 0] };
-    rulings(frame, lattice, waist, slope, foot - waistAt, TOWER_TOP - waistAt, 10, 0.013, 2);
+    const cyan = [], violet = [], amber = [], light = [];
+    const turned = Math.PI / 6;
+    revolve(cyan, upright, [[0, 0.74], [0.09, 0.64]], 6, 0, turned);
+    revolve(cyan, upright, [[0.09, 0.64], [0.09, 0]], 6, 0, turned);
+    revolve(cyan, upright, [[0.09, 0.54], [0.15, 0.50]], 6, 2, turned);
+    revolve(cyan, upright, [[0.15, 0.50], [0.15, 0]], 6, 2, turned);
+    const foot = 0.15, top = TOWER_TOP - 0.10, waistAt = 1.26, waist = 0.17;
+    const slope = Math.sqrt(0.40 ** 2 - waist ** 2) / (waistAt - foot);
     const radius = y => Math.hypot(waist, slope * (y - waistAt));
-    ring(frame, upright, foot + 0.01, 0.40, 0.018, 36, 2);
-    ring(light, upright, waistAt, waist + 0.012, 0.010, 24, 4);
-    ring(light, upright, TOWER_TOP, radius(TOWER_TOP) + 0.012, 0.014, 32, 4);
-    // Three cradle arms above the top ring.
-    for (let i = 0; i < 3; i++) {
-      const angle = (i / 3) * TAU;
-      strut(frame, at(upright, TOWER_TOP, radius(TOWER_TOP), angle), at(upright, TOWER_TOP + 0.26, 0.09, angle), 0.012, 2);
+    const bands = 2 * TOWER_TIERS, rise = (top - foot) / bands;
+    const corner = (level, i) => at(upright, foot + level * rise, radius(foot + level * rise), (i + level / 2) * (TAU / 6));
+    for (let level = 0; level < bands; level++) {
+      for (let i = 0; i < 6; i++) {
+        cyan.push([[corner(level, i), corner(level, i + 1), corner(level + 1, i)], 1]);
+        violet.push([[corner(level + 1, i - 1), corner(level, i), corner(level + 1, i)], 1]);
+      }
     }
-    return { frame, light };
+    // A collar at the foot, between the tiers and at the top: titanium with a gold inlay.
+    for (let tier = 0; tier <= TOWER_TIERS; tier++) {
+      const y = foot + 2 * tier * rise, r = radius(y), twist = tier * (TAU / 6);
+      revolve(cyan, upright, [[y - 0.045, r - 0.01], [y - 0.028, r + 0.045], [y - 0.009, r + 0.045]], 6, 2, twist);
+      revolve(amber, upright, [[y - 0.009, r + 0.050], [y + 0.009, r + 0.050]], 6, 4, twist);
+      revolve(cyan, upright, [[y + 0.009, r + 0.045], [y + 0.028, r + 0.045], [y + 0.045, r - 0.01]], 6, 2, twist);
+    }
+    // The cup: a titanium wall, a gold rim, a satin lining and a lit floor under the craft.
+    const lip = radius(top) + 0.035, twist = TOWER_TIERS * (TAU / 6);
+    revolve(cyan, upright, [[top + 0.045, lip], [TOWER_TOP + 0.10, lip + 0.13]], 6, 2, twist);
+    revolve(amber, upright, [[TOWER_TOP + 0.10, lip + 0.13], [TOWER_TOP + 0.115, lip + 0.115], [TOWER_TOP + 0.10, lip + 0.10]], 6, 4, twist);
+    revolve(violet, upright, [[TOWER_TOP - 0.02, lip - 0.06], [TOWER_TOP + 0.10, lip + 0.10]], 6, 5, twist);
+    revolve(light, upright, [[TOWER_TOP - 0.02, 0], [TOWER_TOP - 0.02, lip - 0.06]], 6, 3, twist);
+    return { parts: { cyan, violet, amber }, light, berths: [] };
   }
+
   // A discoverer's craft: one cell of the honeycomb, drawn at the mothership's scale.
   function craft() {
     return honeycomb([[0, 0, 0]], null);
@@ -533,13 +519,17 @@ const Lean4HumanFrontier = (() => {
 
   const locale = lang => (lang === 'zh' ? 'zh' : 'en');
   const portalUrl = lang => `${PORTAL}/${locale(lang)}/`;
+  // The portal's pages: `papers`, `problems`, `leaderboard`, `story` or `account`.
+  const pageUrl = (lang, page) => `${PORTAL}/${locale(lang)}/${page}`;
+  // The portal's instructions for handing a proposition to a coding agent.
+  const agentUrl = lang => `${PORTAL}/${locale(lang)}/#agent-quickstart`;
   const problemUrl = (lang, id) => `${PORTAL}/${locale(lang)}/problems/${encodeURIComponent(id)}`;
   const contributorUrl = (lang, id) => `${PORTAL}/${locale(lang)}/contributors/${encodeURIComponent(id)}`;
 
   return {
     hash, row, place, stars, patrol, profiles, form, figure, turn, constellation,
-    vessel, vesselScale, tempo, tower, craft, TOWER_TOP,
-    portalUrl, problemUrl, contributorUrl
+    vessel, vesselScale, tempo, tower, craft, TOWER_TOP, TOWER_TIERS,
+    portalUrl, pageUrl, agentUrl, problemUrl, contributorUrl
   };
 })();
 globalThis.Lean4HumanFrontier = Lean4HumanFrontier;
