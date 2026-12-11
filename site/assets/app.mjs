@@ -3713,12 +3713,18 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   const dir = unit3(toStar.map((v, i) => v * (1 - arc * 0.85) + course[i] * arc * 0.85));
   const hold = holding ? (still ? 0.5 : (nowMs - nav.since) / dwellMs) : 0;
   const beam = holding ? growthEase(hold / 0.1) * (1 - growthEase((hold - 0.93) / 0.07)) : 0;
+  // The shell sways about its heading. Its lamp lies below that axis, so the shell is set to one
+  // side of it and the lamp looks straight along the heading at the proposition.
+  const roll = still ? 0.2 : 0.3 * Math.sin(nowMs / 4300);
+  const aside = gl.aimPoint([0, 0, 0], dir, roll, scale, [0, mesh.lamp[1], mesh.lamp[2]]);
+  for (let i = 0; i < 3; i++) pos[i] -= aside[i];
+  const lamp = gl.aimPoint(pos, dir, roll, scale, mesh.lamp);
   // Fade out before the hull reaches the right-hand panels.
   const onScreen = gl.project(pos[0], pos[1], pos[2]);
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
-    pos, dir, scale, spin: still ? 0.6 : nowMs / 2600, alpha: lean4human.alpha * clear,
-    sky: lean4human.alpha, nose: mesh.nose, stern: mesh.stern, dock: mesh.dock, holding, beam, still,
+    pos, dir, scale, roll, lamp, alpha: lean4human.alpha * clear,
+    sky: lean4human.alpha, stern: mesh.stern, holding, beam, still,
     target: lean4human.patrol[holding ? nav.at : nav.to],
     star: holding ? a.star : b.star
   };
@@ -3743,14 +3749,15 @@ function stepLaunch(nowMs, pose) {
   }
   const e = u * u * (3 - 2 * u);
   const p0 = [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.5) * TOWER_SCALE, LAUNCH_TOWER[2]];
-  const p3 = pose.pos.map((v, i) => v + pose.dir[i] * pose.dock * pose.scale);
+  // The craft comes round ahead of the mothership and enters by the mouth.
+  const p3 = pose.lamp;
   const p1 = [p0[0], p0[1] + 4.2, p0[2]];
-  const p2 = p3.map((v, i) => v - pose.dir[i] * 2.4 - (i === 1 ? 1.6 : 0));
+  const p2 = p3.map((v, i) => v + pose.dir[i] * 2.6 - (i === 1 ? 1.2 : 0));
   const bez = t => p0.map((_, i) => (1 - t) ** 3 * p0[i] + 3 * (1 - t) ** 2 * t * p1[i] + 3 * (1 - t) * t * t * p2[i] + t ** 3 * p3[i]);
   const pos = bez(e), ahead = bez(Math.min(1, e + 0.02));
-  const dir = e > 0.97 ? pose.dir : unit3(ahead.map((v, i) => v - pos[i]));
+  const dir = e > 0.97 ? pose.dir.map(v => -v) : unit3(ahead.map((v, i) => v - pos[i]));
   return {
-    pos, dir, spin: nowMs / 900, scale: 0.46, alpha: clamp01(u / 0.05) * clamp01((1 - u) / 0.06) * Math.max(pose.sky, 0.4),
+    pos, dir, spin: 0.5 * Math.sin(nowMs / 700), scale: 0.62, alpha: clamp01(u / 0.05) * clamp01((1 - u) / 0.06) * Math.max(pose.sky, 0.4),
     crew: flight.crew, trail: Array.from({ length: 25 }, (_, i) => bez((e * i) / 24)), from: p0
   };
 }
@@ -4123,8 +4130,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
   const picked = pickedCrew();
 
   const ship = gl.project(pose.pos[0], pose.pos[1], pose.pos[2]);
-  const reach = pose.nose * pose.scale;
-  const nose = gl.project(pose.pos[0] + pose.dir[0] * reach, pose.pos[1] + pose.dir[1] * reach, pose.pos[2] + pose.dir[2] * reach);
+  const nose = gl.project(pose.lamp[0], pose.lamp[1], pose.lamp[2]);
   const star = gl.project(pose.star[0], pose.star[1], pose.star[2]);
 
   // 1. The lamp's light, from the nose to the proposition it holds on.
@@ -4214,7 +4220,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
     }
   }
 
-  // 4. Name plate past the stern, and a ring when a craft docks.
+  // 4. Name plate above the shell, and a ring when a craft docks.
   if (ship && A > 0.05) {
     const since = (nowMs - lean4human.burst) / 1400;
     if (lean4human.burst && since < 1) {
@@ -4224,11 +4230,9 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.arc(ship.x, ship.y, 14 + since * ship.s * pose.scale * 1.4, 0, Math.PI * 2);
       ctx.stroke();
     }
-    const aft = pose.scale * pose.stern;
-    const stern = gl.project(pose.pos[0] - pose.dir[0] * aft, pose.pos[1] - pose.dir[1] * aft, pose.pos[2] - pose.dir[2] * aft) || ship;
-    const away = Math.hypot(stern.x - ship.x, stern.y - ship.y) || 1;
-    const capX = Math.max(96, Math.min(maxSafeX - 96, stern.x + ((stern.x - ship.x) / away) * 34));
-    const capY = Math.max(140, stern.y + ((stern.y - ship.y) / away) * 26);
+    // The shell is as tall as it is long, so the plate stands clear above it.
+    const capX = Math.max(96, Math.min(maxSafeX - 96, ship.x));
+    const capY = Math.max(140, ship.y - ship.s * pose.scale * pose.stern - 24);
     // The name plate gives way while the ship passes the Akasha Eye.
     const eye = holoWorld.direction && gl.project(holoWorld.direction.x, holoWorld.direction.y, holoWorld.direction.z);
     const room = eye ? clamp01((Math.hypot(capX - eye.x, capY - eye.y) - 150) / 60) : 1;
@@ -4336,7 +4340,7 @@ function towerCraft() {
   if (!lean4human.loaded || S < 0.05 || !frontierApi()) return null;
   return {
     pos: [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.30) * TOWER_SCALE, LAUNCH_TOWER[2]],
-    dir: [0, 1, 0], spin: state.quiet || reduced ? 0 : holoCam.time * 0.5, scale: 0.52, alpha: S * 0.95
+    dir: [0, 1, 0], spin: state.quiet || reduced ? 0 : holoCam.time * 0.5, scale: 0.62, alpha: S * 0.95
   };
 }
 
