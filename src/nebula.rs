@@ -3,6 +3,7 @@ use crate::{rows, text};
 use anyhow::{Result, ensure};
 use live_harness::{publication::GithubApi, store};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     f64::consts::PI,
@@ -557,18 +558,65 @@ pub fn safe_subpath(path: &str) -> Result<&str> {
     );
     Ok(p)
 }
+// Pages publishes each immutable atlas object through its registered archive location.
+fn atlas_bytes(
+    entry: &Value,
+    locations: &Value,
+    read: &impl Fn(&str, u64) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    const REPOSITORY: &str = "the-omega-institute/trureturing-pages";
+    ensure!(
+        locations["schema_version"] == "pages-archive-locations.v1"
+            && locations["repository"] == REPOSITORY,
+        "invalid atlas location map"
+    );
+    let path = safe_subpath(text(&entry["path"]))?;
+    let sha = text(&entry["digest"])
+        .strip_prefix("sha256:")
+        .ok_or_else(|| anyhow::anyhow!("missing atlas digest"))?;
+    let hex = |value: &str, len: usize| {
+        value.len() == len
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    };
+    ensure!(
+        hex(sha, 64) && path == format!("data/atlas-startup/{sha}.json.gz"),
+        "atlas coordinate does not match digest"
+    );
+    let item = &locations["objects"][path];
+    let commit = text(&item["commit"]);
+    let bytes = entry["bytes"].as_u64().unwrap_or(0);
+    ensure!(
+        hex(commit, 40)
+            && (1..=64 * 1024 * 1024).contains(&bytes)
+            && item["bytes"] == bytes
+            && item["digest"] == entry["digest"],
+        "invalid published atlas binding for {path}"
+    );
+    let url = format!("https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{path}");
+    let raw = read(&url, bytes)?;
+    ensure!(
+        raw.len() as u64 == bytes && format!("{:x}", Sha256::digest(&raw)) == sha,
+        "atlas bytes differ from {path}"
+    );
+    Ok(raw)
+}
+
 pub fn sync(output: &Path) -> Result<()> {
     let api = GithubApi::new(String::new(), 0, None)?;
     let manifest: Value = serde_json::from_slice(&api.public_bytes(
         "https://www.trureturing.org/data/atlas-startup.v1.json",
         8 * 1024 * 1024,
     )?)?;
+    let locations: Value = serde_json::from_slice(&api.public_bytes(
+        "https://www.trureturing.org/data/pages-archive-locations.v1.json",
+        4 * 1024 * 1024,
+    )?)?;
     let read = |kind: &str| -> Result<Value> {
-        let path = safe_subpath(text(&manifest["fast"][kind]["path"]))?;
-        let compressed = api.public_bytes(
-            &format!("https://www.trureturing.org/{path}"),
-            64 * 1024 * 1024,
-        )?;
+        let compressed = atlas_bytes(&manifest["fast"][kind], &locations, &|url, limit| {
+            Ok(api.public_bytes(url, limit)?)
+        })?;
         let mut bytes = vec![];
         flate2::read::GzDecoder::new(compressed.as_slice())
             .take(128 * 1024 * 1024 + 1)
@@ -600,4 +648,31 @@ pub fn sync(output: &Path) -> Result<()> {
         store::atomic_json(&output.join(name), &value)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn published_coordinates_bind_the_two_atlas_inputs_to_exact_bytes() {
+        let raw = b"compressed atlas object";
+        let sha = format!("{:x}", Sha256::digest(raw));
+        let path = format!("data/atlas-startup/{sha}.json.gz");
+        let entry = json!({"path":path,"digest":format!("sha256:{sha}"),"bytes":raw.len()});
+        let pin = "a".repeat(40);
+        let mut locations = json!({"schema_version":"pages-archive-locations.v1","repository":"the-omega-institute/trureturing-pages","objects":{(path.clone()):{"commit":pin,"bytes":raw.len(),"digest":entry["digest"]}}});
+        let expected = format!(
+            "https://raw.githubusercontent.com/the-omega-institute/trureturing-pages/{pin}/{path}"
+        );
+        let read = |url: &str, limit| {
+            assert_eq!(url, expected);
+            assert_eq!(limit, raw.len() as u64);
+            Ok(raw.to_vec())
+        };
+        assert_eq!(atlas_bytes(&entry, &locations, &read).unwrap(), raw);
+        assert!(atlas_bytes(&entry, &locations, &|_, _| Ok(vec![0; raw.len()])).is_err());
+        locations["objects"][&path]["commit"] = json!("main");
+        assert!(atlas_bytes(&entry, &locations, &|_, _| panic!("unbound transport")).is_err());
+    }
 }
