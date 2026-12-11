@@ -8,12 +8,15 @@
   <title>TRURETURING // LIVE · 3D AI Math Observatory</title>
   <link rel="preconnect" href="https://trureturing-live-reader.vercel.app" crossorigin>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
+  <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
+  <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="stylesheet" href="assets/app.css?v=hive-v64">
   <script defer src="assets/i18n.js?v=locales-v2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
   <script defer src="assets/frontier.js?v=7"></script>
-  <script defer src="assets/gl-engine.js?v=frontier7"></script>
-  <script type="module" src="assets/app.mjs?v=frontier7"></script>
+  <script defer src="assets/gl-engine.js?v=frontier8"></script>
+  <script type="module" src="assets/app.mjs?v=frontier8"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>

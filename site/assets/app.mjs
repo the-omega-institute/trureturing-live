@@ -3302,9 +3302,13 @@ const holoCam = {
 // GENESIS TIME-SCRUB MACHINE & AUTO-DIRECTOR CINEMA CRUISE
 // ============================================================================
 const INTRO_DURATION_MS = 2850;
+// The opening waits this long at most for the galaxies and the Lean4Human ledger.
+const INTRO_HOLD_MS = 4500;
 const introCinema = {
   active: !reduced && !/jsdom/i.test(navigator.userAgent || ''),
   startMs: 0,
+  cued: false,
+  heldSince: 0,
   progress: reduced || /jsdom/i.test(navigator.userAgent || '') ? 1.0 : 0.0
 };
 
@@ -3502,6 +3506,11 @@ async function loadFullTruthAtlas() {
   }
 }
 
+// The data the 3D scene is built from: the galaxies and the Lean4Human ledger. A first frame
+// can be drawn before the two are asked for.
+let sceneDataAsked = false;
+const sceneDataSettled = () => sceneDataAsked && !truthNebula.loading && !lean4human.loading;
+
 function loadTruthNebula() {
   if (truthNebula.loaded || /jsdom/i.test(navigator.userAgent || '')) return;
   return truthNebula.loading ||= fetchTruthNebula();
@@ -3535,7 +3544,7 @@ async function fetchTruthNebula() {
 // ============================================================================
 const lean4human = {
   loaded: false, loading: false, data: null, key: '', stars: null,
-  patrol: [], crew: [], alpha: 0, screen: null,
+  patrol: [], crew: [], alpha: 0, rise: 0, screen: null,
   nav: { at: 0, to: null, since: 0 }, queue: [], flight: null, docked: 0, burst: 0,
   picked: null, cardHit: null, hero: 0, starsKey: '', zoomBy: false, lit: [], litHover: null, chipCid: undefined, cardSkin: undefined,
   openCid: null, openPage: 0
@@ -4267,7 +4276,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
   }
 
   // 5. On the station: the line from the Lean kernel hub to the launch tower, and the tower's caption.
-  const S = holoCam.stationAlpha;
+  const S = holoCam.stationAlpha * lean4human.rise;
   if (S > 0.5) {
     const top = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (api.TOWER_TOP + 0.62) * TOWER_SCALE, LAUNCH_TOWER[2]);
     const foot = gl.project(LAUNCH_TOWER[0], LAUNCH_TOWER[1], LAUNCH_TOWER[2]);
@@ -4345,7 +4354,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
 
 // The craft standing by on the tower for the next discoverer.
 function towerCraft() {
-  const S = holoCam.stationAlpha;
+  const S = holoCam.stationAlpha * lean4human.rise;
   if (!lean4human.loaded || S < 0.05 || !frontierApi()) return null;
   return {
     pos: [LAUNCH_TOWER[0], LAUNCH_TOWER[1] + (frontierApi().TOWER_TOP + 0.30) * TOWER_SCALE, LAUNCH_TOWER[2]],
@@ -8821,6 +8830,14 @@ function drawHolo3DFrame(dt = 0.016) {
   let introGenCut = 1.05;
   if (introCinema.active && useGL && !galaxyFrame && !state.focused) {
     if (!introCinema.startMs) introCinema.startMs = nowMs;
+    // The sequence opens once the galaxies and the Lean4Human ledger have arrived, so the station,
+    // the galaxies, the tower and the mothership unfold together. Until then it rests on its
+    // first frame.
+    if (!introCinema.cued) {
+      introCinema.heldSince ||= nowMs;
+      if (sceneDataSettled() || nowMs - introCinema.heldSince >= INTRO_HOLD_MS) introCinema.cued = true;
+      else introCinema.startMs = nowMs;
+    }
     const elapsed = Math.max(0, nowMs - introCinema.startMs);
     const u = Math.min(1, elapsed / INTRO_DURATION_MS);
     introCinema.progress = u;
@@ -8841,7 +8858,9 @@ function drawHolo3DFrame(dt = 0.016) {
       pill.hidden = false;
       const sub = pill.querySelector('span');
       if (sub) {
-        sub.textContent = u < 0.35
+        sub.textContent = !introCinema.cued
+          ? L('TRURETURING 观测站 // 接收星图与 Lean4Human 账本', 'TRURETURING OBSERVATORY // RECEIVING STAR CHART · LEAN4HUMAN LEDGER')
+          : u < 0.35
           ? tr('intro_step1', 'OMEGA OBSERVATORY // ① 周天星海 · 真值 DAG 创世绽放')
           : u < 0.72
             ? tr('intro_step2', 'OMEGA OBSERVATORY // ② 全息蓝图扫描 · 轨道空间站实体化')
@@ -9076,6 +9095,8 @@ function drawHolo3DFrame(dt = 0.016) {
     const detail = holoCam.gl.growthDetail;
     detail.fill(0);
     for (const event of growthEvents) detail[event.cid + 1] = growthInsetOpacity(nowMs - event.start, event.timing);
+    // The tower, its craft and its caption ease in from the moment the ledger arrives.
+    lean4human.rise += ((lean4human.loaded ? 1 : 0) - lean4human.rise) * (state.quiet || reduced ? 1 : 1 - Math.exp(-Math.max(0.008, stepDt) * 3));
     holoCam.vesselPose = stepVessel(nowMs, stepDt, Boolean(galaxyFrame), w, h, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
     holoCam.vesselCraft = stepLaunch(nowMs, holoCam.vesselPose);
     const fadeElapsed = nowMs - (holoCam.themeFadeStart || -99999);
@@ -9106,7 +9127,7 @@ function drawHolo3DFrame(dt = 0.016) {
       scholarCount: outreachScholarCount(),
       exposure,
       vessel: holoCam.vesselPose,
-      tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2], scale: TOWER_SCALE } : null,
+      tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2], scale: TOWER_SCALE, alpha: lean4human.rise } : null,
       craft: [holoCam.vesselCraft, towerCraft()].filter(Boolean)
     });
     // Transparent 2D vector HUD canvas layered cleanly over WebGL2 output
@@ -10712,6 +10733,7 @@ function startHoloLoop() {
   if (holoCam.raf || /jsdom/i.test(navigator.userAgent || '')) return;
   loadTruthNebula();
   loadLean4Human();
+  sceneDataAsked = true;
   triggerScanSweep();
   if (introCinema.active) startIntroCinema(performance.now());
   let prev;
