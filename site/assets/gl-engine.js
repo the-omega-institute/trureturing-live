@@ -1421,9 +1421,7 @@
         light: solid(model.light, 48),
         berths: model.berths.length ? solid(model.berths, 48) : null
       });
-      const towerModel = Lean4HumanFrontier.tower();
-      g.tower = solid(towerModel.frame);
-      g.towerLight = solid(towerModel.light);
+      g.tower = hullMeshes(Lean4HumanFrontier.tower());
       g.craft = hullMeshes(Lean4HumanFrontier.craft());
       g.hullMeshes = hullMeshes;
     }
@@ -2761,8 +2759,10 @@
           if (tower && stationAlpha > 0.04) {
             const ts = tower.scale || 1;
             M4.compose(this.modelMat, tower.x, tower.y, tower.z, 0, 0, 0, ts, ts, ts);
-            this.drawMesh(this.geo.tower, this.modelMat, hull, 0.6, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.55, stationAlpha, genesisRadius);
-            this.drawMesh(this.geo.towerLight, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
+            for (const { mesh, tint } of this.geo.tower.parts) {
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], 0.6, 1.0, themeIdx, tAnim, isLight ? 0.30 : 0.26, stationAlpha, genesisRadius);
+            }
+            this.drawMesh(this.geo.tower.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
           }
           // The mothership and the craft use the station's own tints, panel edges and emissive gold.
           const drawHull = (hull, alpha, active) => {

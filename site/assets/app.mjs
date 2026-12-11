@@ -3537,7 +3537,8 @@ const lean4human = {
   loaded: false, loading: false, data: null, key: '', stars: null,
   patrol: [], crew: [], alpha: 0, screen: null,
   nav: { at: 0, to: null, since: 0 }, queue: [], flight: null, docked: 0, burst: 0,
-  picked: null, cardHit: null, hero: 0, starsKey: '', zoomBy: false, lit: [], litHover: null, chipCid: undefined, cardSkin: undefined
+  picked: null, cardHit: null, hero: 0, starsKey: '', zoomBy: false, lit: [], litHover: null, chipCid: undefined, cardSkin: undefined,
+  openCid: null, openPage: 0
 };
 const pickedCrew = () => (lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) || null : null);
 const frontierApi = () => (typeof window !== 'undefined' ? window.Lean4HumanFrontier : null) || null;
@@ -4369,8 +4370,8 @@ function vesselHint(hit) {
   const open = Number(counts.unproved || 0).toLocaleString();
   if (hit.kind === 'tower') {
     const n = lean4human.crew.length + 1;
-    return L(`◈ Lean4Human 发射塔 · 第 ${n} 号泊位待发 · 首道证明通过内核即升空 · 点击查看`,
-      `◈ Lean4Human launch tower · berth #${n} standing by · launches when a first proof passes the kernel · Click to open`);
+    return L(`◈ Lean4Human 发射塔 · 社区登舰入口 · 第 ${n} 号泊位待发 · ${open} 道待证 · 点击看怎样参与`,
+      `◈ Lean4Human launch tower · community entry · berth #${n} standing by · ${open} open · Click to see how to take part`);
   }
   return L(
     `◈ Lean4Human 母舰 · 已点亮 ${lit} · 待证 ${open} · ${lean4human.crew.length} 人在舰 · 点击查看`,
@@ -4384,8 +4385,123 @@ function closeVesselCard() {
   lean4human.picked = null;
   lean4human.litHover = null;
   lean4human.cardHit = null;
+  lean4human.openCid = null;
+  lean4human.openPage = 0;
   lean4human.hero++;
   leaveCrewGalaxy();
+}
+
+// The four acts a proposition passes through on Lean4Human, in the portal's own names, each
+// with the portal page where it happens. The tower's four tiers stand for them, foot to top.
+const TOWER_ACTS = [
+  ['勘矿测绘', 'Chart the paper', '论文按原文顺序逐条登记去向，任何人都可以公开纠错。',
+    'A paper is listed item by item in source order. Anyone can publish a correction.', 'papers'],
+  ['盲审验矿', 'Blind review', '随机分派的匿名核验者对照原文复核。',
+    'Randomly assigned anonymous reviewers check it against the source.', 'papers'],
+  ['内核试金', 'Kernel assay', '命题冻结为独立题仓。提交 PR，离线 Lean 内核拒绝 sorry、新公理与改题。',
+    'Each proposition is frozen in its own repository. Open a PR; the offline Lean kernel rejects sorry, new axioms and target edits.', 'problems'],
+  ['铭名记史', 'Inscribe the name', '首个通过核验并合入的证明或否证，记下你的 GitHub 账户，小艇从塔顶升空。',
+    'The first verified proof or disproof to merge records your GitHub account, and your craft rises from the top of the tower.', 'leaderboard']
+];
+const OPEN_SHOWN = 4;
+
+// Switch an open card between the mothership and the launch tower.
+function showVesselCard(kind) {
+  const at = (kind === 'tower' ? lean4human.screen?.tower : lean4human.screen?.ship) || lean4human.cardHit || {};
+  lean4human.picked = null;
+  leaveCrewGalaxy();
+  openVesselCard({ kind, x: at.x, y: at.y }, true);
+}
+
+// The launch tower's card: how to take part, and open propositions to start from.
+function launchTowerParts(close, stats, api, data, lang) {
+  const num = v => Number(v || 0).toLocaleString();
+  const berth = lean4human.crew.length + 1;
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const parts = [
+    close,
+    element('span', L('LEAN4HUMAN · 发射塔 · 社区入口', 'LEAN4HUMAN · LAUNCH TOWER · COMMUNITY ENTRY'), 'gnc-badge is-new'),
+    element('h3', L(`第 ${berth} 号泊位待发`, `Berth #${berth} is standing by`), 'gnc-title'),
+    element('p', L(
+      '任何人都可以从这里登舰：挑一道待证命题，提交 Lean 证明或否证。首个通过内核核验的人，名字刻在命题上，小艇升空成为母舰的新舱室。',
+      'Anyone can board from here: pick an open proposition and submit a Lean proof or disproof. The first to pass the kernel has their name inscribed on it, and their craft becomes a new cell of the mothership.'
+    ), 'gnc-summary'),
+    stats
+  ];
+
+  const acts = element('ol', '', 'vc-acts');
+  for (const [i, [zh, en, zhText, enText, page]] of TOWER_ACTS.entries()) {
+    const item = element('li', '', 'vc-act');
+    const body = element('div', '', 'vc-act-body');
+    body.append(external(`${L(zh, en)} ↗`, api.pageUrl(lang, page), 'vc-act-name'), element('p', L(zhText, enText), 'vc-act-text'));
+    item.append(element('span', String(i + 1), 'vc-act-step'), body);
+    acts.append(item);
+  }
+  const journey = element('div', '', 'vc-journey');
+  journey.append(element('span', L('塔身四层 · 从论文到铭牌的四幕', 'FOUR TIERS · FOUR ACTS FROM PAPER TO PLAQUE'), 'vc-label'), acts);
+  parts.push(journey);
+
+  // Open propositions from the ledger, newest first, by galaxy.
+  const open = data.problems.map((p, i) => api.row(p, i)).filter(p => p.status === 0);
+  const tally = new Map();
+  for (const p of open) tally.set(p.cid, (tally.get(p.cid) || 0) + 1);
+  if (lean4human.openCid != null && !tally.has(lean4human.openCid)) lean4human.openCid = null;
+  const pool = lean4human.openCid == null ? open : open.filter(p => p.cid === lean4human.openCid);
+  const pages = Math.max(1, Math.ceil(pool.length / OPEN_SHOWN));
+  lean4human.openPage %= pages;
+  const pick = element('div', '', 'vc-open');
+  pick.append(element('span', L('挑一道待证命题', 'PICK AN OPEN PROPOSITION'), 'vc-label'));
+  const chips = element('div', '', 'vc-chips');
+  const chipFor = (cid, text, hue) => {
+    const chip = element('button', text, 'vc-chip');
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(cid === lean4human.openCid));
+    chip.style.setProperty('--hue', hue);
+    chip.addEventListener('click', () => {
+      lean4human.openCid = cid;
+      lean4human.openPage = 0;
+      refreshVesselCard();
+    });
+    chips.append(chip);
+  };
+  chipFor(null, `${L('全部', 'All')} ${num(open.length)}`, isLight ? 'rgb(138, 90, 12)' : 'rgb(255, 217, 138)');
+  for (const [cid, n] of [...tally].sort((a, b) => b[1] - a[1])) {
+    chipFor(cid, `${galaxyLabel(cid)} ${num(n)}`, `rgb(${galaxyInk(cid, isLight).join(',')})`);
+  }
+  pick.append(chips);
+  for (const p of pool.slice(lean4human.openPage * OPEN_SHOWN, (lean4human.openPage + 1) * OPEN_SHOWN)) {
+    const rowEl = external('', api.problemUrl(lang, p.id), 'vc-open-row');
+    const origin = [p.proposer, p.year, lean4human.openCid == null ? galaxyLabel(p.cid) : ''].filter(Boolean).join(' · ');
+    rowEl.append(element('span', p.title, 'vc-open-title'), element('span', origin, 'vc-open-origin'), element('span', L('去证明 ↗', 'Prove ↗'), 'vc-open-go'));
+    pick.append(rowEl);
+  }
+  if (!pool.length) pick.append(element('p', L('这里暂时没有待证命题。', 'No open propositions here at the moment.'), 'vc-legend'));
+  const foot = element('div', '', 'vc-open-foot');
+  if (pages > 1) {
+    const more = element('button', L(`换一批 · ${lean4human.openPage + 1}/${pages}`, `More · ${lean4human.openPage + 1}/${pages}`), 'vc-more');
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      lean4human.openPage = (lean4human.openPage + 1) % pages;
+      refreshVesselCard();
+    });
+    foot.append(more);
+  }
+  foot.append(external(L('全部题库 ↗', 'All problems ↗'), api.pageUrl(lang, 'problems'), 'gnc-link'));
+  pick.append(foot);
+  parts.push(pick);
+
+  const ways = element('p', '', 'vc-legend');
+  ways.append(
+    L('两种做法：把已有书面证明写成 Lean，或攻克开放问题、构造反例。可以手写，也可以把题号交给编程 Agent。',
+      'Two ways in: turn a published written proof into Lean, or settle an open question with a proof or a counterexample. Write it by hand, or hand the problem ID to a coding agent.'),
+    ' ', external(L('Agent 上手 ↗', 'Agent quickstart ↗'), api.agentUrl(lang), 'gnc-link')
+  );
+  parts.push(ways);
+  const aboard = element('button', L(`看在舰的 ${num(lean4human.crew.length)} 人 →`, `See the ${num(lean4human.crew.length)} aboard →`), 'vc-switch');
+  aboard.type = 'button';
+  aboard.addEventListener('click', () => showVesselCard('ship'));
+  parts.push(aboard, external(L('带上你的 AI 或你的头脑 · 登舰 →', 'Bring your AI or your mind · Board →'), api.portalUrl(lang), 'vc-board'));
+  return parts;
 }
 
 // Redraw an open card, in the current language and with the current pick.
@@ -4529,8 +4645,10 @@ function openVesselCard(hit, quiet = false) {
     roster.append(rowEl);
     if (picked?.id === c.id) roster.append(personBox());
   }
-  const berth = external('', api.portalUrl(lang), 'vc-crew-row is-open');
-  berth.append(element('span', `#${lean4human.crew.length + 1}`, 'vc-berth'), element('span', L('待发泊位 · 你的第一道证明通过内核,小艇即从发射塔升空', 'Standing by · your craft launches when your first proof passes the kernel'), 'vc-berth-text'));
+  const berth = element('button', '', 'vc-crew-row is-open');
+  berth.type = 'button';
+  berth.addEventListener('click', () => showVesselCard('tower'));
+  berth.append(element('span', `#${lean4human.crew.length + 1}`, 'vc-berth'), element('span', L('待发泊位 · 你的第一道证明通过内核，小艇即从发射塔升空 · 看怎样参与 →', 'Standing by · your craft launches when your first proof passes the kernel · See how to take part →'), 'vc-berth-text'));
   roster.append(berth);
   roster.append(element('p', L(
     '形态按首解数量级分族:1–9 莫比乌斯带 · 10–99 射影平面 · 100–999 克莱因瓶 · 1000 起 Hopf 纤维',
@@ -4538,10 +4656,12 @@ function openVesselCard(hit, quiet = false) {
   ), 'vc-legend'));
   parts.push(roster);
   parts.push(external(L('带上你的 AI 或你的头脑 · 登舰 →', 'Bring your AI or your mind · Board →'), api.portalUrl(lang), 'vc-board'));
+  const atTower = lean4human.cardHit?.kind === 'tower' && !picked;
   const scroll = card.scrollTop;
-  card.replaceChildren(...parts);
+  card.replaceChildren(...(atTower ? launchTowerParts(close, stats, api, data, lang) : parts));
   card.hidden = false;
   card.classList.toggle('is-docked', Boolean(picked));
+  card.classList.toggle('is-tower', atTower);
 
   const stage = $('#hive-board').getBoundingClientRect();
   const cw = card.offsetWidth, ch = card.offsetHeight;
@@ -4559,6 +4679,8 @@ function openVesselCard(hit, quiet = false) {
     if (left > maxLeft) left = anchor.x - 48 - cw;
     card.style.left = `${Math.max(12, Math.min(maxLeft, left))}px`;
     card.style.top = `${Math.max(134, Math.min(stage.height - ch - 76, anchor.y - ch * 0.4))}px`;
+    // Choosing a galaxy or another page redraws the card where the visitor was reading.
+    if (quiet) card.scrollTop = scroll;
   }
   if (!quiet) sciFiAudio.playGalaxy();
 }

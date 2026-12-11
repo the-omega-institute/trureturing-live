@@ -123,8 +123,25 @@ test('the mothership is a honeycomb with a cell for every docked discoverer and 
       }
     assert.ok(reach<=model.stern+1e-9,`reach ${reach} beyond ${model.stern}`);
   }
-  for(const mesh of [api.tower().frame,api.tower().light])
-    for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
+});
+
+test('the launch tower is a faceted hyperboloid in four tiers',()=>{
+  const tower=api.tower();
+  assert.deepEqual(Object.keys(tower.parts),['cyan','violet','amber']);
+  assert.equal(api.TOWER_TIERS,4);
+  // Two bands of six triangles in each tint for every tier, and an inlaid ring at each of the five collars.
+  const facets=mesh=>mesh.filter(([points,material])=>points.length===3&&material===1).length;
+  assert.equal(facets(tower.parts.cyan),2*4*6);
+  assert.equal(facets(tower.parts.violet),2*4*6);
+  assert.ok(tower.parts.amber.length>=5*6);
+  assert.ok(tower.light.length>0);
+  let top=0;
+  for(const mesh of [...Object.values(tower.parts),tower.light])
+    for(const [points] of mesh){
+      assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
+      for(const point of points)top=Math.max(top,point[1]);
+    }
+  assert.ok(top>api.TOWER_TOP&&top<api.TOWER_TOP+0.2);
 });
 
 test('links carry the visitor language',()=>{
@@ -132,4 +149,7 @@ test('links carry the visitor language',()=>{
   assert.equal(api.portalUrl('en'),'https://lean4human.org/en/');
   assert.equal(api.problemUrl('zh','abc'),'https://lean4human.org/zh/problems/abc');
   assert.equal(api.contributorUrl('en',42),'https://lean4human.org/en/contributors/42');
+  assert.equal(api.pageUrl('zh','problems'),'https://lean4human.org/zh/problems');
+  assert.equal(api.pageUrl('fr','leaderboard'),'https://lean4human.org/en/leaderboard');
+  assert.equal(api.agentUrl('zh'),'https://lean4human.org/zh/#agent-quickstart');
 });
