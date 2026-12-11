@@ -383,124 +383,124 @@ const Lean4HumanFrontier = (() => {
       }
     }
   }
-  // A planispiral shell, the form of the mothership and of every discoverer's craft. The centre
-  // of its tube runs along a logarithmic spiral in the xy-plane and the tube's radius grows in
-  // the same ratio, so each turn is the turn before enlarged by `WHORL`. The mouth faces +X.
-  // Chambers are equal angles of the spiral, divided by inlaid septa; the last stretch before the
-  // mouth is the open body chamber. Every section lags behind its keel by `SWEEP` at the inner
-  // wall, which curves the septa on the flanks and draws the keel forward over the mouth.
-  // Faces are grouped by the station's tints and carry the surface normals of the shell.
-  const WHORL = 3;
-  const GIRTH = 0.56;
-  const FLANK = 0.90;
-  const SWEEP = 0.52;
-  const BERTH = 1.78;
-  const MOUTH = -Math.PI / 2;
-  function shell({ reach, turns, chambers, lit, sides, stride, centre }) {
-    const cyan = [], violet = [], amber = [], light = [], berths = [];
-    const body = (80 * Math.PI) / 180;
-    const start = MOUTH - turns * TAU;
-    const radius = theta => reach * WHORL ** ((theta - MOUTH) / TAU);
-    const surface = (angle, phi, lift = 1) => {
-      const r = radius(angle), tube = GIRTH * r * lift;
-      const out = r + tube * Math.cos(phi);
-      return [centre[0] + out * Math.cos(angle), centre[1] + out * Math.sin(angle), tube * FLANK * Math.sin(phi)];
-    };
-    const lag = phi => -SWEEP * Math.sin(phi / 2) ** 2;
-    const point = (theta, phi, lift = 1) => surface(theta + lag(phi), phi, lift);
-    const normal = (theta, phi) => {
-      const angle = theta + lag(phi), h = 1e-3;
-      const a = surface(angle + h, phi), b = surface(angle - h, phi);
-      const c = surface(angle, phi + h), d = surface(angle, phi - h);
-      const u = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], v = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      const length = Math.hypot(...n) || 1;
-      return n.map(x => x / length);
-    };
-    const sector = i => -Math.PI + (i / sides) * TAU;
-    const strip = (t0, t1, paint) => {
-      for (let i = 0; i < sides; i++) {
-        const p0 = sector(i), p1 = sector(i + 1);
-        const [group, material] = paint(Math.abs((p0 + p1) / 2));
-        const corners = [[t0, p0], [t1, p0], [t1, p1], [t0, p1]];
-        group.push([corners.map(([t, p]) => point(t, p)), material, corners.map(([t, p]) => normal(t, p))]);
+  // The mothership is a honeycomb of truncated octahedra, the cell that fills space on the
+  // body-centred cubic lattice. Every discoverer has one cell; a craft is one cell, and it docks
+  // by taking the next place in the lattice. Cells are bevelled like the station's sculptures:
+  // a titanium frame round each face, a recessed crystal panel (teal in the hexagons, violet in
+  // the squares) and a lit port in each square face.
+  // Lattice coordinates put a cell's square faces at distance 2 and its hexagons at √3; the
+  // heading +X is the lattice's threefold axis, so the first six cells ring the first one.
+  const CELL = 0.2;
+  const AXES = [[1, 1, 1].map(x => x / Math.sqrt(3)), [1, -1, 0].map(x => x / Math.SQRT2), [1, 1, -2].map(x => x / Math.sqrt(6))];
+  const toHull = p => AXES.map(e => CELL * (p[0] * e[0] + p[1] * e[1] + p[2] * e[2]));
+  const CELL_FACES = (() => {
+    const corners = [];
+    for (const [i, j, k] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      for (const a of [-1, 1]) for (const b of [-2, 2]) {
+        const v = [0, 0, 0];
+        v[j] = a; v[k] = b;
+        corners.push(v);
+      }
+    }
+    const normals = [];
+    for (let i = 0; i < 3; i++) for (const sign of [-1, 1]) normals.push([0, 1, 2].map(j => (j === i ? 2 * sign : 0)));
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) normals.push([x, y, z]);
+    return normals.map(centre => {
+      const reach = centre[0] ** 2 + centre[1] ** 2 + centre[2] ** 2;
+      const rim = corners.filter(v => Math.abs(v[0] * centre[0] + v[1] * centre[1] + v[2] * centre[2] - reach) < 1e-9);
+      // Order the rim by angle about the face's normal.
+      const u = rim[0].map((x, i) => x - centre[i]);
+      const w = [centre[1] * u[2] - centre[2] * u[1], centre[2] * u[0] - centre[0] * u[2], centre[0] * u[1] - centre[1] * u[0]];
+      const angle = v => Math.atan2((v[0] - centre[0]) * w[0] + (v[1] - centre[1]) * w[1] + (v[2] - centre[2]) * w[2],
+        Math.sqrt(reach) * ((v[0] - centre[0]) * u[0] + (v[1] - centre[1]) * u[1] + (v[2] - centre[2]) * u[2]));
+      rim.sort((p, q) => angle(p) - angle(q));
+      return { centre, rim, normal: centre.map(x => x / Math.sqrt(reach)), square: rim.length === 4 };
+    });
+  })();
+  // Places in the lattice in the order they are taken: nearest the first cell first, those
+  // beside the heading before those on it, and each place followed by the one opposite.
+  const berthCache = [];
+  function berths(count) {
+    for (let size = 2; berthCache.length < count; size++) {
+      const pairs = [];
+      for (let x = -size; x <= size; x++) for (let y = -size; y <= size; y++) for (let z = -size; z <= size; z++) {
+        if ((x - y) % 2 || (x - z) % 2 || !(x || y || z)) continue;
+        const p = [2 * x, 2 * y, 2 * z];
+        const [axial, across, up] = AXES.map(e => p[0] * e[0] + p[1] * e[1] + p[2] * e[2]);
+        const turn = Math.atan2(up, across);
+        if (axial < -1e-9 || (Math.abs(axial) < 1e-9 && (turn < -1e-9 || turn > Math.PI - 1e-9))) continue;
+        pairs.push({ p, far: Math.round(p[0] ** 2 + p[1] ** 2 + p[2] ** 2), axial: Math.round(axial * 1e6), turn });
+      }
+      // Only whole shells inside the cube searched are certain to be complete.
+      const sure = pairs.filter(q => q.far <= 4 * size * size);
+      sure.sort((q, r) => q.far - r.far || q.axial - r.axial || q.turn - r.turn);
+      berthCache.length = 0;
+      berthCache.push([0, 0, 0]);
+      for (const { p } of sure) berthCache.push(p, p.map(x => -x));
+    }
+    return berthCache.slice(0, count);
+  }
+  const sameCell = (p, q) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2];
+  // Solid cells at `cells`, an open frame at `open` for the next craft, and a lamp in the
+  // foremost hexagon on the heading.
+  function honeycomb(cells, open) {
+    const cyan = [], violet = [], amber = [], light = [], ports = [];
+    const filled = p => cells.some(c => sameCell(c, p));
+    // Before anyone has docked there is only the frame, and the lamp's place is inside it.
+    let prow = cells[0] || [-1, -1, -1];
+    for (const c of cells) if (c[0] === c[1] && c[1] === c[2] && c[0] > prow[0]) prow = c;
+    const face = (cell, { centre, rim, normal }, inset, sink) => rim.map(v => toHull([0, 1, 2].map(i =>
+      cell[i] + centre[i] + inset * (v[i] - centre[i]) - sink * normal[i])));
+    const ringOf = (out, outer, inner, material) => {
+      for (let i = 0; i < outer.length; i++) {
+        const k = (i + 1) % outer.length;
+        out.push([[outer[i], outer[k], inner[k], inner[i]], material]);
       }
     };
-    const span = (from, to, paint) => {
-      for (let n = Math.max(1, Math.ceil((to - from) / stride)), j = 0; j < n; j++) {
-        strip(from + ((to - from) * j) / n, from + ((to - from) * (j + 1)) / n, paint);
-      }
-    };
-    const keel = 0.30;
-    const plain = phi => (phi < keel ? [cyan, 2] : [cyan, 1]);
-    // The first turns are closed by a cone and left plain: the chambers fill the last turn and a
-    // little more, where each is large enough to carry a lamp.
-    const first = MOUTH - body - Math.min(turns - 0.4, 1.15) * TAU;
-    cyan.push(...Array.from({ length: sides }, (_, i) => [[point(start, sector(i + 1)), point(start, sector(i)), point(start, 0, 0)], 1]));
-    span(start, first, plain);
-    const each = (MOUTH - body - first) / chambers;
-    const septum = Math.min(each * 0.07, 0.045);
-    for (let k = 0; k < chambers; k++) {
-      const from = first + k * each;
-      strip(from, from + septum, () => [amber, 4]);
-      // A violet flame crosses the flank behind each septum.
-      const flame = from + septum + (each - septum) * 0.36;
-      span(from + septum, flame, phi => (phi < keel ? [cyan, 2] : phi < 2.2 ? [violet, 1] : [cyan, 1]));
-      span(flame, from + each, plain);
-      // A lamp on either flank for the discoverer berthed in this chamber, set on the shoulder
-      // towards the axis, which the next turn of the shell leaves uncovered.
-      if (k < lit) {
-        const mid = from + septum + (each - septum) * 0.68;
-        for (const phi of [-BERTH, BERTH]) {
-          const o = point(mid, phi), f = normal(mid, phi);
-          const along = point(mid + 0.01, phi).map((x, i) => x - o[i]);
-          const lean = along[0] * f[0] + along[1] * f[1] + along[2] * f[2];
-          const flat = along.map((x, i) => x - lean * f[i]), span = Math.hypot(...flat);
-          const u = flat.map(x => x / span);
-          const v = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
-          const size = radius(mid + lag(phi)) * Math.min(0.095, each * 0.20);
-          revolve(berths, { o, f, u, v }, [[-0.3 * size, size], [0.30 * size, 0.88 * size], [0.62 * size, 0.52 * size], [0.76 * size, 0]], 10, 3);
+    for (const cell of cells) {
+      for (const f of CELL_FACES) {
+        if (filled(cell.map((x, i) => x + 2 * f.centre[i]))) continue;
+        const lamp = cell === prow && f.centre.every(x => x === 1);
+        ringOf(cyan, face(cell, f, 1, 0), face(cell, f, 0.90, 0), 2);
+        ringOf(lamp ? amber : cyan, face(cell, f, 0.90, 0), face(cell, f, 0.81, 0.12), lamp ? 4 : 2);
+        if (lamp) {
+          light.push([face(cell, f, 0.81, 0.12), 3]);
+        } else if (f.square) {
+          // Square faces are violet, with an inlaid ring round the discoverer's lit port.
+          ringOf(violet, face(cell, f, 0.81, 0.12), face(cell, f, 0.52, 0.12), 1);
+          ringOf(violet, face(cell, f, 0.52, 0.12), face(cell, f, 0.44, 0.12), 4);
+          ports.push([face(cell, f, 0.44, 0.12), 4]);
+        } else {
+          cyan.push([face(cell, f, 0.81, 0.12), 1]);
         }
       }
     }
-    // The body chamber, its lip, the wall inside it and the lamp in the mouth.
-    strip(MOUTH - body, MOUTH - body + septum, () => [amber, 4]);
-    span(MOUTH - body + septum, MOUTH, plain);
-    const ringAt = (theta, lift) => Array.from({ length: sides }, (_, i) => point(theta, sector(i), lift));
-    const lip = [ringAt(MOUTH, 1), ringAt(MOUTH + 0.05, 1.09), ringAt(MOUTH + 0.085, 1.06), ringAt(MOUTH + 0.085, 0.93), ringAt(MOUTH - 0.14, 0.86)];
-    const tones = [[cyan, 2], [amber, 4], [cyan, 2], [violet, 5]];
-    for (let j = 0; j < lip.length - 1; j++) {
-      for (let i = 0; i < sides; i++) {
-        const k = (i + 1) % sides;
-        tones[j][0].push([[lip[j][i], lip[j + 1][i], lip[j + 1][k], lip[j][k]], tones[j][1]]);
+    if (open) {
+      for (const f of CELL_FACES) {
+        if (filled(open.map((x, i) => x + 2 * f.centre[i]))) continue;
+        ringOf(cyan, face(open, f, 1, 0), face(open, f, 0.86, 0), 2);
+        ringOf(amber, face(open, f, 0.86, 0), face(open, f, 0.82, 0.07), 4);
       }
     }
-    const lamp = surface(MOUTH - 0.30, 0, 0);
-    for (let i = 0; i < sides; i++) light.push([[lip[4][i], lamp, lip[4][(i + 1) % sides]], 3]);
-    // The axis of the spiral carries a titanium boss with a gold cap on either side.
-    const size = reach / 0.8;
-    const axle = { o: [centre[0], centre[1], 0], f: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] };
-    const boss = [[-0.098, 0], [-0.090, 0.046], [-0.066, 0.092], [-0.030, 0.118], [0.030, 0.118], [0.066, 0.092], [0.090, 0.046], [0.098, 0]]
-      .map(([t, r]) => [t * size, r * size]);
-    revolve(cyan, axle, boss.slice(1, -1), 20, 2);
-    revolve(amber, axle, boss.slice(0, 2), 20, 4);
-    revolve(amber, axle, boss.slice(-2), 20, 4);
-    return { parts: { cyan, violet, amber }, light, berths, lamp, mouth: surface(MOUTH, 0, 0) };
+    const lamp = toHull(prow.map(x => x + 1));
+    const reach = Math.max(...cells.concat(open ? [open] : []).map(c => Math.hypot(...c))) + Math.sqrt(5);
+    return { parts: { cyan, violet, amber }, light, berths: ports, lamp, nose: lamp[0], stern: CELL * reach };
   }
 
-  // The mothership: a shell with one chamber for every discoverer and one more standing open
-  // for the next. A discoverer's chamber carries a berth light on the keel once their craft has
-  // docked. More discoverers add chambers and scale the whole shell.
+  // The mothership with `docked` discoverers aboard: their cells, and the frame the next craft
+  // will fill. `dock` is the centre of that frame.
   function vessel(crew, docked) {
-    const chambers = Math.max(6, Math.min(34, crew + 1));
-    const model = shell({
-      reach: 0.80, turns: 2.5, chambers, lit: Math.min(docked, chambers - 1), sides: 28, stride: 0.10, centre: [0.20, 0.27]
-    });
-    // `nose` is the lamp's distance ahead of the centre and `stern` the shell's radius.
-    return { ...model, nose: 0.78, stern: 1.0 };
+    const count = Math.max(0, Math.min(240, docked));
+    const places = berths(count + 1);
+    return { ...honeycomb(places.slice(0, count), places[count]), dock: toHull(places[count]), cells: count };
   }
-  // Size of the mothership and pace of its patrol, both growing with the number of discoverers.
-  const vesselScale = crew => 0.98 + 0.09 * Math.log2(1 + crew);
+  // The honeycomb gains a cell with every discoverer. Its cells are drawn a little smaller as
+  // they multiply, so that the whole grows with the logarithm of the crew.
+  function vesselScale(crew) {
+    const count = Math.max(1, Math.min(240, crew));
+    const reach = Math.max(...berths(count + 1).map(c => Math.hypot(...c))) + Math.sqrt(5);
+    return (0.98 + 0.11 * Math.log2(1 + crew)) / (CELL * reach);
+  }
   const tempo = crew => 1 + 0.035 * Math.min(crew, 60);
 
   // Launch tower on the station, y up: the station's plinth, a hyperboloid lattice of straight
@@ -526,9 +526,9 @@ const Lean4HumanFrontier = (() => {
     }
     return { frame, light };
   }
-  // A discoverer's craft: a young shell of a single chamber, which docks as a chamber of the mothership.
+  // A discoverer's craft: one cell of the honeycomb, drawn at the mothership's scale.
   function craft() {
-    return shell({ reach: 0.30, turns: 1.6, chambers: 3, lit: 1, sides: 16, stride: 0.22, centre: [0.075, 0.10] });
+    return honeycomb([[0, 0, 0]], null);
   }
 
   const locale = lang => (lang === 'zh' ? 'zh' : 'en');

@@ -89,27 +89,40 @@ test('a constellation is one tree, each proposition tied to an earlier one',()=>
   assert.deepEqual(edges,[[0,1],[0,3],[1,4],[3,5]]);
 });
 
-test('the mothership is a shell with a chamber and a berth light for every docked discoverer',()=>{
-  const small=api.vessel(2,2),large=api.vessel(40,40);
-  const bead=small.berths.length/2;
-  assert.ok(Number.isInteger(bead)&&bead>0);
-  assert.equal(api.vessel(7,5).berths.length,5*bead);
-  // One chamber for each discoverer and one standing open: seven septa more for seven more aboard.
-  assert.ok(api.vessel(14,14).parts.amber.length>api.vessel(7,7).parts.amber.length);
-  assert.equal(large.berths.length,33*bead);
-  assert.ok(api.vesselScale(40)>api.vesselScale(2));
-  assert.ok(api.tempo(40)>api.tempo(2));
-  for(const model of [small,large,api.craft()]){
-    assert.deepEqual(Object.keys(model.parts),['cyan','violet','amber']);
-    assert.ok(model.lamp.every(Number.isFinite));
-    for(const mesh of [...Object.values(model.parts),model.light,model.berths])
-      for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
+test('the mothership is a honeycomb with a cell for every docked discoverer and a frame for the next',()=>{
+  const first=api.vessel(1,1),seven=api.vessel(7,7),large=api.vessel(40,40);
+  assert.deepEqual([first.cells,seven.cells,large.cells],[1,7,40]);
+  // Before the first craft docks there is only the frame it will fill, at the centre.
+  const empty=api.vessel(3,0);
+  assert.equal(empty.cells,0);
+  assert.equal(empty.parts.violet.length+empty.berths.length+empty.light.length,0);
+  assert.ok(empty.parts.cyan.length>0&&empty.dock.every(x=>x===0)&&empty.lamp.every(x=>x===0));
+  // A lone cell shows six lit ports; cells in the honeycomb share faces, so it shows fewer for each.
+  assert.equal(first.berths.length,6);
+  assert.ok(seven.berths.length>first.berths.length&&seven.berths.length<7*6);
+  assert.ok(large.parts.cyan.length>seven.parts.cyan.length);
+  // Seven cells are the first one ringed by six; the eighth place is ahead of them on the heading.
+  const near=(a,b)=>a.every((x,i)=>Math.abs(x-b[i])<1e-9);
+  assert.ok(seven.dock[0]>seven.lamp[0]&&near(seven.dock.slice(1),[0,0]));
+  assert.ok(near(api.vessel(7,6).dock.map(x=>-x),api.vessel(7,5).dock));
+  for(const model of [first,seven,large]){
+    // The lamp looks along the heading from the foremost cell on it.
+    assert.ok(model.lamp[0]>0&&near(model.lamp.slice(1),[0,0]));
+    assert.equal(model.nose,model.lamp[0]);
   }
-  // The whole shell lies within reach of its centre, and its mouth faces +X.
-  let reach=0;
-  for(const mesh of Object.values(small.parts))for(const [points] of mesh)for(const point of points)reach=Math.max(reach,Math.hypot(...point));
-  assert.ok(reach<1.5,`reach ${reach}`);
-  assert.ok(small.mouth[0]>small.lamp[0]-0.2);
+  assert.ok(large.stern>seven.stern);
+  assert.ok(api.vesselScale(40)*large.stern>api.vesselScale(7)*seven.stern);
+  assert.ok(api.tempo(40)>api.tempo(2));
+  for(const model of [first,seven,large,api.craft()]){
+    assert.deepEqual(Object.keys(model.parts),['cyan','violet','amber']);
+    let reach=0;
+    for(const mesh of [...Object.values(model.parts),model.light,model.berths])
+      for(const [points] of mesh){
+        assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
+        for(const point of points)reach=Math.max(reach,Math.hypot(...point));
+      }
+    assert.ok(reach<=model.stern+1e-9,`reach ${reach} beyond ${model.stern}`);
+  }
   for(const mesh of [api.tower().frame,api.tower().light])
     for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
 });
