@@ -3594,13 +3594,21 @@ nyx-assistant button[slot="prompt"]:focus-visible {
 .vessel-card .vc-person .gnc-meta { margin-bottom: 5px; }
 .vessel-card .vc-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 7px; }
 .vessel-card .vc-chip {
-  padding: 2px 6px;
+  padding: 3px 8px;
   border: 1px solid var(--hue);
   border-radius: 999px;
+  background: transparent;
   color: var(--hue);
   font: 600 10px/1.3 "Geist Mono", -apple-system, "PingFang SC", sans-serif;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
 }
+.vessel-card .vc-chip:hover { background: color-mix(in srgb, var(--hue) 18%, transparent); }
+.vessel-card .vc-chip[aria-pressed="true"] { background: var(--hue); color: #06101a; }
+.vessel-card .vc-chip:focus-visible { outline: 1px solid #7fe3dc; outline-offset: 2px; }
+[data-theme="light"] .vessel-card .vc-chip[aria-pressed="true"] { color: #fbf8f1; }
+.vessel-card.is-docked { max-height: calc(100% - 282px); }
 .vessel-card .vc-crew { margin-bottom: 10px; }
 .vessel-card .vc-crew-row {
   display: grid;

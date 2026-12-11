@@ -1,4 +1,4 @@
-// Lean4Human layer: placement of ledger propositions around the Truth DAG galaxies, the
+// Lean4Human layer: placement of ledger propositions inside the Truth DAG galaxies, the
 // mothership's patrol over recorded inscriptions and open propositions, each discoverer's form,
 // and the geometry of the mothership and its launch tower. Pure functions shared by the WebGL
 // engine and the HUD.
@@ -22,26 +22,59 @@ const Lean4HumanFrontier = (() => {
     index, id: p[0], status: p[1], cid: p[2], title: p[3], who: p[4], at: p[5], proposer: p[6], year: p[7]
   });
 
-  // Radii in the galaxy disc, in nebula units (a galaxy's own stars reach about 0.24).
-  // Settled propositions form the rim; open ones lie beyond it.
-  const RIM = [0.262, 0.332];
-  const BEYOND = [0.326, 0.398];
-  function place(id, status, center) {
+  // A proposition takes its place in its galaxy's own structure, beside one of the galaxy's
+  // Truth DAG modules. Settled propositions gather round the modules more theorems depend on,
+  // so the lit ledger follows the galaxy's dependency hubs. Open propositions lie past the
+  // sparsely linked modules at the galaxy's edge. `anchors` is one galaxy's list of
+  // [nx, ny, nz, tier] in nebula units, tier 0 (leaf) to 4 (hub).
+  const LIT_WEIGHT = [1, 2, 4, 7, 10];
+  const OPEN_WEIGHT = [6, 3, 1, 0.25, 0.1];
+  function weighted(anchors, weights) {
+    const sums = [];
+    let total = 0;
+    for (const a of anchors) sums.push(total += weights[a[3]] ?? 1);
+    return u => {
+      let lo = 0, hi = sums.length - 1;
+      const want = u * total;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (sums[mid] < want) lo = mid + 1; else hi = mid;
+      }
+      return anchors[lo];
+    };
+  }
+  function place(id, status, center, pick) {
     const h = hash(id);
+    const c = center.map(v => v / 1000);
     const angle = unit(h, 0x9e37) * TAU;
-    const [near, far] = status ? RIM : BEYOND;
-    const radius = near + (far - near) * unit(h, 0x85eb);
+    if (!pick) {
+      // No module list: a loose disc, denser towards the middle.
+      const radius = (status ? 0.03 + 0.21 * unit(h, 0x85eb) ** 0.8 : 0.22 + 0.10 * unit(h, 0x85eb));
+      return [c[0] + Math.cos(angle) * radius, c[1] + (unit(h, 0xc2b2) - 0.5) * 0.05, c[2] + Math.sin(angle) * radius];
+    }
+    const anchor = pick(unit(h, 0x27d4));
+    const drift = status ? 0.008 + 0.034 * unit(h, 0x85eb) : 0.012 + 0.034 * unit(h, 0x85eb);
+    // Open propositions sit outward of their module, past the galaxy's own stars.
+    const out = status ? 1 : 1.16 + 0.24 * unit(h, 0x1656);
     return [
-      center[0] / 1000 + Math.cos(angle) * radius,
-      center[1] / 1000 + (unit(h, 0xc2b2) - 0.5) * 0.03,
-      center[2] / 1000 + Math.sin(angle) * radius
+      c[0] + (anchor[0] - c[0]) * out + Math.cos(angle) * drift,
+      c[1] + (anchor[1] - c[1]) * out + (unit(h, 0xc2b2) - 0.5) * 0.016,
+      c[2] + (anchor[2] - c[2]) * out + Math.sin(angle) * drift
     ];
   }
 
   // One entry per proposition, in ledger order: [nx, ny, nz, galaxy, status, recent].
-  function stars(data, clusters, recentCount = 24) {
+  // `dag` is the Truth DAG star list, rows of [x, y, z, galaxy, generation, degree, tier].
+  function stars(data, clusters, dag = null, recentCount = 24) {
     const centers = new Map((clusters || []).map(cl => [cl.id, cl.center]));
     const problems = Array.isArray(data?.problems) ? data.problems : [];
+    const byGalaxy = new Map();
+    for (const s of dag || []) {
+      if (!centers.has(s[3])) continue;
+      if (!byGalaxy.has(s[3])) byGalaxy.set(s[3], []);
+      byGalaxy.get(s[3]).push([s[0] / 1000, s[1] / 1000, s[2] / 1000, Math.max(0, Math.min(4, s[6] | 0))]);
+    }
+    const picks = new Map([...byGalaxy].map(([cid, anchors]) => [cid, [null, weighted(anchors, LIT_WEIGHT), weighted(anchors, OPEN_WEIGHT)]]));
     const recent = new Set(problems
       .map((p, i) => [p[5], i])
       .filter(([at]) => at)
@@ -51,7 +84,8 @@ const Lean4HumanFrontier = (() => {
     return problems.map((p, i) => {
       const center = centers.get(p[2]);
       if (!center) return null;
-      const [nx, ny, nz] = place(p[0], p[1], center);
+      const pick = picks.get(p[2]);
+      const [nx, ny, nz] = place(p[0], p[1], center, pick ? pick[p[1] ? 1 : 2] : null);
       return [nx, ny, nz, p[2], p[1], recent.has(i) ? 1 : 0];
     });
   }
@@ -349,64 +383,98 @@ const Lean4HumanFrontier = (() => {
       }
     }
   }
-  // A Möbius band as a solid: a flat bar carried once round the frame's axis while it turns
-  // through `twists` half-turns. Its two broad faces are one face and its two edges one edge.
-  // corner(u, a, b) is the bar's corner at angle u, a along its width and b through its thickness.
-  function mobius(frame, radius, width, thick, twists) {
-    return (u, a, b) => {
-      const th = (twists * u) / 2;
-      return at(frame,
-        a * (width / 2) * Math.sin(th) + b * (thick / 2) * Math.cos(th),
-        radius + a * (width / 2) * Math.cos(th) - b * (thick / 2) * Math.sin(th), u);
-    };
+  // A flat plate: the planar polygon `points` given thickness along `normal`.
+  function plate(out, points, normal, thick, faceMat, edgeMat) {
+    const e1 = points[1].map((v, i) => v - points[0][i]), e2 = points[2].map((v, i) => v - points[0][i]);
+    const n = cross(e1, e2);
+    const loop = n[0] * normal[0] + n[1] * normal[1] + n[2] * normal[2] > 0 ? points : points.slice().reverse();
+    const top = loop.map(p => p.map((v, i) => v + normal[i] * thick / 2));
+    const bottom = loop.map(p => p.map((v, i) => v - normal[i] * thick / 2));
+    out.push([top, faceMat], [bottom.slice().reverse(), faceMat]);
+    for (let i = 0; i < loop.length; i++) {
+      const j = (i + 1) % loop.length;
+      out.push([[top[i], bottom[i], bottom[j], top[j]], edgeMat]);
+    }
   }
-  function mobiusBand(out, frame, radius, width, thick, twists, segs, faceMat, edgeMat) {
-    const corner = mobius(frame, radius, width, thick, twists);
-    // Corners in order round the bar, so each side's normal points out of it.
-    const order = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
-    for (let i = 0; i < segs; i++) {
-      const u0 = (i / segs) * TAU, u1 = ((i + 1) / segs) * TAU;
-      for (let j = 0; j < 4; j++) {
-        const [a0, b0] = order[j], [a1, b1] = order[(j + 1) % 4];
-        // Sides 0 and 2 are the narrow edges, 1 and 3 the broad faces.
-        out.push([[corner(u0, a0, b0), corner(u0, a1, b1), corner(u1, a1, b1), corner(u1, a0, b0)], j % 2 ? faceMat : edgeMat]);
+  // An octahedral truss along the frame's axis: triangles of three nodes, each turned sixty
+  // degrees from the one before and braced to it, so every bay is an octahedron.
+  function truss(out, frame, t0, t1, radius, bays, width, mat) {
+    const node = (k, i) => at(frame, t0 + ((t1 - t0) * k) / bays, radius, (i / 3) * TAU + (k * Math.PI) / 3);
+    for (let k = 0; k <= bays; k++) {
+      for (let i = 0; i < 3; i++) {
+        strut(out, node(k, i), node(k, (i + 1) % 3), width, mat);
+        if (k === bays) continue;
+        strut(out, node(k, i), node(k + 1, i), width, mat);
+        strut(out, node(k, i), node(k + 1, (i + 2) % 3), width, mat);
       }
     }
   }
+  // The Fibonacci word over long (1) and short (0): the spacing of a one-dimensional Fibonacci
+  // chain, long to short as the golden ratio.
+  const PHI = (1 + Math.sqrt(5)) / 2;
+  const GOLDEN_ANGLE = TAU * (1 - 1 / PHI);
+  function fibonacciWord(count) {
+    const word = [];
+    for (let k = 1; word.length < count; k++) word.push(Math.floor((k + 1) / PHI) - Math.floor(k / PHI));
+    return word;
+  }
+  // A swept delta sail in the plane through the axis at `angle`: root along the axis from
+  // `front` back to `back`, rising to `span` at the trailing edge. It is cut across into panels
+  // whose widths follow the Fibonacci word.
+  function sail(out, frame, angle, front, back, root, span, panels, thick, faceMat, edgeMat) {
+    const word = fibonacciWord(panels);
+    const total = word.reduce((sum, long) => sum + (long ? PHI : 1), 0);
+    const normal = frame.u.map((u, i) => -u * Math.sin(angle) + frame.v[i] * Math.cos(angle));
+    const gap = 0.11 / panels;
+    let run = 0;
+    for (const long of word) {
+      const u0 = run / total + gap;
+      run += long ? PHI : 1;
+      const u1 = run / total - gap;
+      const corner = (u, high) => at(frame, front + (back - front) * u, high ? root + (span - root) * u : root, angle);
+      plate(out, [corner(u0, false), corner(u1, false), corner(u1, true), corner(u0, true)], normal, thick, faceMat, edgeMat);
+    }
+  }
 
-  // The mothership, nose along +X: a crystal keel carrying a lamp, inside two Möbius bands.
-  // They are the yang and yin bands that the books sew along their common boundary into the
-  // Taiji Klein bottle; here they turn against each other about the keel. Every discoverer
-  // has a berth light on a band's edge. More discoverers widen the bands and the whole ship.
-  // Each band's axis leans away from the keel, in two different planes, so the bands cross.
-  const LEAN = 0.44;
-  const BANDS = [
-    { radius: 0.66, twists: 1, frame: { o: [-0.04, 0, 0], f: [Math.cos(LEAN), Math.sin(LEAN), 0], u: [-Math.sin(LEAN), Math.cos(LEAN), 0], v: [0, 0, 1] } },
-    { radius: 0.93, twists: -1, frame: { o: [-0.04, 0, 0], f: [Math.cos(LEAN), 0, -Math.sin(LEAN)], u: [0, 1, 0], v: [Math.sin(LEAN), 0, Math.cos(LEAN)] } }
-  ];
+  // The mothership, nose along +X: an expedition ship. A lance carries the lamp ahead of a
+  // faceted command module; behind it runs an octahedral truss to the engine. Three swept delta
+  // sails turn slowly about the truss and three small foreplanes turn the other way about the
+  // module, their panels spaced by the Fibonacci word. Every discoverer has a berth light on the
+  // truss, placed by the golden angle. More discoverers lengthen the truss, add bays and panels,
+  // widen the sails and scale the whole ship.
+  const MODULE = 0.28;
   function vessel(crew, docked) {
-    const hull = [], light = [];
-    revolve(hull, along, [[-0.80, 0], [-0.30, 0.27], [0.14, 0.27], [1.24, 0]], 6, [1, 5, 1]);
-    for (const x of [-0.30, 0.14]) ring(hull, along, x, 0.276, 0.017, 6, 2);
-    revolve(light, along, [[1.18, 0], [1.25, 0.06], [1.36, 0]], 6, 3);
-    revolve(light, along, [[-0.96, 0], [-0.86, 0.085], [-0.76, 0]], 6, 3);
-    const width = 0.24 + 0.026 * Math.log2(1 + crew);
-    const bands = BANDS.map((b, index) => {
-      const faces = [], berths = [];
-      mobiusBand(faces, b.frame, b.radius, width, 0.045, b.twists, 84, index ? 5 : 1, 4);
-      const edge = mobius(b.frame, b.radius, width + 0.06, 0, b.twists);
-      // The edge is one closed curve, twice round the axis; berths step along it by the golden angle.
-      for (let k = index; k < Math.min(docked, 96); k += 2) {
-        const s = ((0.11 + Math.floor(k / 2) * 0.6180339887498949) % 1) * 2 * TAU;
-        const o = edge(s % TAU, s < TAU ? 1 : -1, 0);
-        revolve(berths, { ...along, o }, [[-0.06, 0], [0, 0.042], [0.06, 0]], 4, 3);
-      }
-      return { faces, berths };
-    });
-    return { hull, light, bands, nose: 1.36, dock: -0.04 };
+    const hull = [], light = [], berths = [];
+    const grow = Math.log2(1 + crew);
+    const length = 1.25 + 0.11 * grow;
+    const stern = MODULE - length;
+    const girder = 0.12;
+    revolve(hull, along, [[MODULE - 0.02, 0], [MODULE + 0.04, 0.18], [MODULE + 0.34, 0.18], [MODULE + 0.40, 0.12], [1.55, 0]], 6, [5, 1, 5, 1]);
+    truss(hull, along, MODULE, stern, girder, Math.max(4, Math.round(length / (girder * Math.SQRT2))), 0.011, 2);
+    revolve(hull, along, [[stern - 0.24, 0], [stern - 0.22, 0.23], [stern - 0.02, 0.13], [stern + 0.03, 0]], 6, [5, 2, 5]);
+    revolve(light, along, [[1.49, 0], [1.56, 0.05], [1.66, 0]], 6, 3);
+    revolve(light, along, [[stern - 0.36, 0], [stern - 0.26, 0.14], [stern - 0.245, 0]], 6, 3);
+    const shown = Math.min(docked, 96);
+    for (let k = 0; k < shown; k++) {
+      const x = MODULE - 0.08 - ((k + 0.5) / Math.max(shown, 8)) * (length - 0.16);
+      revolve(berths, { ...along, o: at(along, x, girder + 0.075, k * GOLDEN_ANGLE) }, [[-0.05, 0], [0, 0.04], [0.05, 0]], 4, 3);
+    }
+    const panels = crew >= 144 ? 21 : crew >= 21 ? 13 : 8;
+    const span = 0.85 + 0.07 * grow;
+    const sails = [], foreplanes = [];
+    for (let i = 0; i < 3; i++) {
+      sail(sails, along, (i / 3) * TAU, MODULE - 0.10, stern + 0.12, girder + 0.05, span, panels, 0.018, 1, 4);
+      sail(foreplanes, along, (i / 3) * TAU + Math.PI / 3, MODULE + 0.36, MODULE + 0.06, 0.19, 0.50, 5, 0.016, 5, 4);
+    }
+    for (const x of [MODULE - 0.10, stern + 0.12]) ring(sails, along, x, girder + 0.045, 0.013, 6, 2);
+    for (const x of [MODULE + 0.36, MODULE + 0.06]) ring(foreplanes, along, x, 0.188, 0.012, 6, 2);
+    return {
+      hull, light, berths, bands: [{ faces: sails }, { faces: foreplanes }],
+      nose: 1.66, stern: 0.36 - stern, dock: MODULE - length / 2
+    };
   }
   // Size of the mothership and pace of its patrol, both growing with the number of discoverers.
-  const vesselScale = crew => 1.05 + 0.10 * Math.log2(1 + crew);
+  const vesselScale = crew => 0.98 + 0.09 * Math.log2(1 + crew);
   const tempo = crew => 1 + 0.035 * Math.min(crew, 60);
 
   // Launch tower on the station, y up: the station's plinth, a hyperboloid lattice of straight
@@ -432,13 +500,17 @@ const Lean4HumanFrontier = (() => {
     }
     return { frame, light };
   }
-  // A discoverer's craft, nose along +X: the keel of the mothership in small.
+  // A discoverer's craft, nose along +X: the mothership's lance and module with three fixed fins.
   function craft() {
     const hull = [], light = [];
-    revolve(hull, along, [[-0.42, 0], [-0.16, 0.13], [0.06, 0.13], [0.58, 0]], 6, [1, 5, 1]);
-    ring(hull, along, -0.05, 0.136, 0.014, 18, 2);
-    revolve(light, along, [[0.54, 0], [0.59, 0.04], [0.65, 0]], 6, 3);
-    revolve(light, along, [[-0.52, 0], [-0.45, 0.05], [-0.40, 0]], 6, 3);
+    revolve(hull, along, [[-0.30, 0], [-0.26, 0.085], [0.10, 0.085], [0.14, 0.06], [0.62, 0]], 6, [5, 1, 5, 1]);
+    for (let i = 0; i < 3; i++) {
+      const angle = (i / 3) * TAU;
+      const normal = [0, -Math.sin(angle), Math.cos(angle)];
+      plate(hull, [at(along, -0.02, 0.085, angle), at(along, -0.30, 0.085, angle), at(along, -0.30, 0.30, angle)], normal, 0.016, 1, 4);
+    }
+    revolve(light, along, [[0.58, 0], [0.62, 0.035], [0.68, 0]], 6, 3);
+    revolve(light, along, [[-0.40, 0], [-0.34, 0.05], [-0.30, 0]], 6, 3);
     return { hull, light };
   }
 
