@@ -22,6 +22,33 @@ const Lean4HumanFrontier = (() => {
     index, id: p[0], status: p[1], cid: p[2], title: p[3], who: p[4], at: p[5], proposer: p[6], year: p[7]
   });
 
+  // Join only compiler-reported declarations to modules in this atlas release.
+  function proofUses(data, modules) {
+    const byProblem = new Map(), byNode = new Map();
+    const reports = data?.first_solution_use?.reports || {};
+    for (const [problem, report] of Object.entries(reports)) {
+      const use = report.libraryUse;
+      const pin = use?.libraries?.find(lib => lib.name === 'trureturing')?.revision;
+      if (!pin) continue;
+      const byModule = new Map();
+      for (const declaration of use.declarations) {
+        if (declaration.library !== 'trureturing') continue;
+        const path = declaration.module.replaceAll('.', '/');
+        const idx = modules?.[path];
+        if (!Number.isInteger(idx)) continue;
+        if (!byModule.has(idx)) {
+          const edge = { problem, proofSha: report.proofSha, path, idx, revision: pin, declarations: [] };
+          byModule.set(idx, edge);
+          if (!byNode.has(idx)) byNode.set(idx, []);
+          byNode.get(idx).push(edge);
+        }
+        byModule.get(idx).declarations.push(declaration.name);
+      }
+      if (byModule.size) byProblem.set(problem, [...byModule.values()]);
+    }
+    return { byProblem, byNode };
+  }
+
   // A proposition takes its place in its galaxy's own structure, beside one of the galaxy's
   // Truth DAG modules. Settled propositions gather round the modules more theorems depend on,
   // so the lit ledger follows the galaxy's dependency hubs. Open propositions lie past the
@@ -527,7 +554,7 @@ const Lean4HumanFrontier = (() => {
   const contributorUrl = (lang, id) => `${PORTAL}/${locale(lang)}/contributors/${encodeURIComponent(id)}`;
 
   return {
-    hash, row, place, stars, patrol, profiles, form, figure, turn, constellation,
+    hash, row, place, stars, patrol, profiles, form, figure, turn, constellation, proofUses,
     vessel, vesselScale, tempo, tower, craft, TOWER_TOP, TOWER_TIERS,
     portalUrl, pageUrl, agentUrl, problemUrl, contributorUrl
   };

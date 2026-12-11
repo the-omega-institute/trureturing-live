@@ -153,3 +153,19 @@ test('links carry the visitor language',()=>{
   assert.equal(api.pageUrl('fr','leaderboard'),'https://lean4human.org/en/leaderboard');
   assert.equal(api.agentUrl('zh'),'https://lean4human.org/zh/#agent-quickstart');
 });
+
+test('reported declarations lead to the correct atlas node and back to the citing proof', () => {
+  const detail = { proofSha: '1'.repeat(40), libraryUse: {
+    libraries: [{ name:'trureturing', revision: '2'.repeat(40) }],
+    declarations: [
+      {library:'trureturing',module:'D5.X',name:'X.one'},
+      {library:'trureturing',module:'D5.X',name:'X.two'},
+      {library:'trureturing',module:'D5.Missing',name:'Missing.one'},
+      {library:'other',module:'D5.X',name:'unrelated'}]
+  }};
+  const state = api.proofUses({first_solution_use:{reports:{P:detail,Q:detail,R:{libraryUse:null}}}}, {'D5/X':0});
+  assert.deepEqual(plain(state.byProblem.get('P')[0].declarations),['X.one','X.two']);
+  assert.equal(state.byProblem.get('P')[0].revision, '2'.repeat(40));
+  assert.deepEqual(plain(state.byNode.get(0).map(edge=>edge.problem)), ['P','Q']);
+  assert.equal(state.byProblem.has('R'), false);
+});

@@ -3429,6 +3429,7 @@ const truthNebula = {
 
 function initTruthNebulaData(data) {
   if (!data || !Array.isArray(data.stars) || !data.stars.length) return;
+  truthNebula.proofModules = data.proof_modules || {};
   truthNebula.releaseModuleCount = data.counts?.truth_nodes;
   truthNebula.counts = data.counts || null;
   truthNebula.clusters = Array.isArray(data.clusters) ? data.clusters : [];
@@ -3478,6 +3479,7 @@ function initTruthNebulaData(data) {
   }
   truthNebula.frontier = [];
   truthNebula.loaded = true;
+  indexFrontierUses();
   rebuildRecentTruthGrowth();
   if (view()) renderHealth();
 }
@@ -3604,7 +3606,14 @@ function initLean4Human(data) {
   lean4human.docked = lean4human.crew.length - lean4human.queue.length;
   try { localStorage.setItem(crewSeenKey, JSON.stringify(lean4human.crew.map(c => String(c.id)))); } catch {}
   lean4human.loaded = true;
+  indexFrontierUses();
   renderVesselCta();
+}
+
+function indexFrontierUses() {
+  if (!lean4human.loaded || !truthNebula.loaded) return;
+  lean4human.uses = frontierApi().proofUses(lean4human.data, truthNebula.proofModules);
+  lean4human.problemIndices = new Map(lean4human.data.problems.map((p, idx) => [p[0], idx]));
 }
 
 function renderVesselCta() {
@@ -3971,6 +3980,23 @@ function drawCrewSky(ctx, w, h, isLight, isBlueprint, maxSafeX) {
   }
   ctx.setLineDash([]);
 
+  // Compiler-reported use connects a proposition to the corresponding real Truth DAG star.
+  ctx.strokeStyle = isLight ? '#206e73' : '#83e7db';
+  ctx.lineWidth = 1;
+  points.forEach((p, i) => {
+    if (!p) return;
+    for (const edge of lean4human.uses?.byProblem.get(problems[crew.solved[i]][0]) || []) {
+      const star = truthNebula.stars[edge.idx];
+      const pos = gl.mapSkyPoint(star[0] / 1000, star[1] / 1000, star[2] / 1000, star[3]);
+      const target = gl.project(...pos);
+      if (!target) continue;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(target.x, target.y);
+      ctx.stroke();
+    }
+  });
+
   // 2. The propositions: a soft light round each, then its core.
   const radius = cid => (near(cid) ? (zoomed ? 3.0 : 2.2) : 1.7) - dense(cid) * (zoomed ? 0.9 : 1.0);
   if (!isLight) {
@@ -4091,9 +4117,27 @@ function litHint(index) {
   return `${lines[0]} · ${lines[1]} · ${L('点击打开署名回执 ↗', 'Click for its inscription ↗')}`;
 }
 
-function openLitProblem(index) {
-  const id = lean4human.data.problems[index]?.[0];
-  if (id) window.open(frontierApi().problemUrl(curLang(), id), '_blank', 'noopener');
+function openLitProblem(index, anchor) {
+  const problem = lean4human.data.problems[index];
+  if (!problem) return;
+  const id = problem[0];
+  const href = frontierApi().problemUrl(curLang(), id);
+  const edges = lean4human.uses?.byProblem.get(id);
+  if (!edges?.length) { window.open(href, '_blank', 'noopener'); return; }
+  const bounds = galaxyDetail.bounds || { left: 12, top: 100, right: window.innerWidth - 12, bottom: window.innerHeight - 60 };
+  const at = anchor || galaxyDetail.cardAnchor || { x: bounds.left + 40, y: bounds.top + 60 };
+  const actions = edges.map(edge => ({
+    label: L('使用 ', 'Uses ') + edge.path,
+    title: edge.declarations.join('\n') + '\n' + edge.revision,
+    open: async () => {
+      await loadGalaxyDetails(true);
+      const s = truthNebula.stars[edge.idx];
+      openGalaxyNode({ kind: 'star', idx: edge.idx, cid: s[3], nx: s[0] / 1000, ny: s[1] / 1000, nz: s[2] / 1000, x: at.x, y: at.y });
+    }
+  }));
+  renderGalaxyNodeCard({ badge: 'Lean4Human', title: problem[3], module: id,
+    meta: [edges[0].proofSha], href, linkLabel: L('首解回执 ↗', 'First-solution receipt ↗'), actions }, at.x, at.y, bounds);
+
 }
 
 // Fly the view to one of the picked discoverer's galaxies, or back out to the panorama.
@@ -4566,6 +4610,21 @@ function openVesselCard(hit, quiet = false) {
     stats
   ];
 
+  if (lean4human.uses?.byProblem.size) {
+    const section = element('details', '', 'vc-person');
+    section.append(element('summary', L('有声明使用回执的命题', 'Propositions with declaration-use receipts')));
+    section.addEventListener('toggle', () => {
+      if (!section.open || section.children.length > 1) return;
+      for (const id of lean4human.uses.byProblem.keys()) {
+        const idx = lean4human.problemIndices.get(id);
+        const button = element('button', lean4human.data.problems[idx][3], 'vc-chip');
+        button.type = 'button';
+        button.addEventListener('click', () => openLitProblem(idx));
+        section.append(button);
+      }
+    });
+    parts.push(section);
+  }
   const picked = lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) : null;
   // The picked discoverer's form and record, opened under their name.
   const personBox = () => {
@@ -5564,6 +5623,18 @@ function renderGalaxyNodeCard(info, x, y, bounds) {
     link.target = '_blank';
     link.rel = 'noopener';
     actions.append(link);
+  }
+  const reverse = lean4human.uses?.byNode.get(info.starIdx) || [];
+  for (const action of [...(info.actions || []), ...reverse.map(edge => ({
+    label: L('被命题使用 ', 'Used by ') + edge.problem,
+    title: edge.declarations.join('\n') + '\n' + edge.revision,
+    open: () => openLitProblem(lean4human.problemIndices.get(edge.problem))
+  }))]) {
+    const button = element('button', action.label, 'gnc-trace-btn');
+    button.type = 'button';
+    button.title = action.title;
+    button.addEventListener('click', action.open);
+    actions.append(button);
   }
   if (info.canTrace && Number.isInteger(info.starIdx)) {
     const previewTrace = traceDagPath(info.starIdx, null, truthNebula.edges, galaxyDetail.data);
@@ -10962,7 +11033,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
       const rect = boardEl.getBoundingClientRect();
       const lit = litHitAt(e.clientX - rect.left, e.clientY - rect.top);
       if (lit) {
-        openLitProblem(lit.index);
+        openLitProblem(lit.index, lit);
         return;
       }
     }
