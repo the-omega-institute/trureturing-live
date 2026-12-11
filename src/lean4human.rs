@@ -308,28 +308,31 @@ fn collect(
     Ok(view)
 }
 
-pub fn sync(output: &Path) -> Result<()> {
-    let api = GithubApi::new(String::new(), 0, None)?;
-    let read = |url: &str| -> Result<Value> {
-        Ok(serde_json::from_slice(&api.public_bytes(url, PAGE_BYTES)?)?)
-    };
-    // A fresh Pages checkout contains the original seed. Recover the last published frontier first.
+fn refresh(started: &str, read: &impl Fn(&str) -> Result<Value>) -> Result<Value> {
+    // Rebuilds start from a fresh checkout. Only the last published frontier has the latest receipts.
     let previous = read(FRONTIER_URL)?;
     ensure!(
         previous["schema"] == "trureturing.lean4human-frontier.v1"
             && !rows(&previous["problems"]).is_empty(),
         "invalid published frontier"
     );
-    let view = match collect(&previous, &now(), &read) {
-        Ok(view) => view,
+    match collect(&previous, started, read) {
+        Ok(view) => Ok(view),
         Err(err) => {
             eprintln!(
                 "Retaining published Lean4Human frontier from {}: {err:#}",
                 previous["synced_at"]
             );
-            previous
+            Ok(previous)
         }
-    };
+    }
+}
+
+pub fn sync(output: &Path) -> Result<()> {
+    let api = GithubApi::new(String::new(), 0, None)?;
+    let view = refresh(&now(), &|url| {
+        Ok(serde_json::from_slice(&api.public_bytes(url, PAGE_BYTES)?)?)
+    })?;
     store::atomic_json(&output.join("lean4human.v1.json"), &view)?;
     println!(
         "Lean4Human frontier: {} propositions, {} discoverers",
@@ -392,6 +395,23 @@ mod tests {
         assert!(
             project_reports(&pages, &Value::Null, bound, &|_| anyhow::bail!(
                 "upstream down"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn source_outage_preserves_the_published_data_and_its_timestamp() {
+        let original = json!({"schema":"trureturing.lean4human-frontier.v1","synced_at":"last success",
+            "problems":[["L4H-1-fresh"]],"first_solution_use":{"reports":{},"declaration_edges":0}});
+        let read = |url: &str| {
+            ensure!(url == FRONTIER_URL, "catalog unavailable");
+            Ok(original.clone())
+        };
+        assert_eq!(refresh("2026-12-11T14:00:01Z", &read).unwrap(), original);
+        assert!(
+            refresh("2026-12-11T14:00:01Z", &|_| anyhow::bail!(
+                "last publication unavailable"
             ))
             .is_err()
         );
