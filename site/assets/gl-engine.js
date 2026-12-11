@@ -144,8 +144,7 @@
       this.faces = [];
     }
 
-    // `normals`, one for each point, shade the polygon as part of a curved surface.
-    addPolygon(pts, mat = 0, normals = null) {
+    addPolygon(pts, mat = 0) {
       if (pts.length < 3) return;
       const a = pts[0], b = pts[1], c = pts[2];
       const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
@@ -157,10 +156,8 @@
       nx /= len; ny /= len; nz /= len;
       this.faces.push({ pts, n: [nx, ny, nz], mat });
       for (let i = 1; i < pts.length - 1; i++) {
-        for (const k of [0, i, i + 1]) {
-          const p = pts[k], n = normals ? normals[k] : null;
-          if (n) this.verts.push(p[0], p[1], p[2], n[0], n[1], n[2], mat);
-          else this.verts.push(p[0], p[1], p[2], nx, ny, nz, mat);
+        for (const p of [pts[0], pts[i], pts[i + 1]]) {
+          this.verts.push(p[0], p[1], p[2], nx, ny, nz, mat);
         }
       }
     }
@@ -1415,11 +1412,11 @@
     if (typeof Lean4HumanFrontier !== 'undefined') {
       const solid = (faces, crease = 20) => {
         const mesh = new MeshBuilder();
-        for (const [points, material, normals] of faces) mesh.addPolygon(points, material, normals);
+        for (const [points, material] of faces) mesh.addPolygon(points, material);
         return mesh.build(gl, crease);
       };
-      // A shell is drawn like the station's sculptures: one mesh for each tint, smooth to 48 degrees.
-      const shellMeshes = model => ({
+      // A honeycomb is drawn like the station's sculptures: one mesh for each tint, creased at 48 degrees.
+      const hullMeshes = model => ({
         parts: Object.entries(model.parts).map(([tint, faces]) => ({ mesh: solid(faces, 48), tint })),
         light: solid(model.light, 48),
         berths: model.berths.length ? solid(model.berths, 48) : null
@@ -1427,8 +1424,8 @@
       const towerModel = Lean4HumanFrontier.tower();
       g.tower = solid(towerModel.frame);
       g.towerLight = solid(towerModel.light);
-      g.craft = shellMeshes(Lean4HumanFrontier.craft());
-      g.shellMeshes = shellMeshes;
+      g.craft = hullMeshes(Lean4HumanFrontier.craft());
+      g.hullMeshes = hullMeshes;
     }
 
     // Pedestal Hex Plinth
@@ -2393,7 +2390,7 @@
     // Rebuild the mothership for the current number of discoverers and docked craft.
     setVesselCrew(crew, docked) {
       const key = crew + ':' + docked;
-      if (this.vesselKey === key || !this.geo?.shellMeshes) return this.vesselMesh;
+      if (this.vesselKey === key || !this.geo?.hullMeshes) return this.vesselMesh;
       const model = Lean4HumanFrontier.vessel(crew, docked);
       const old = this.vesselMesh;
       for (const mesh of old ? [...old.parts.map(part => part.mesh), old.light, old.berths] : []) {
@@ -2402,7 +2399,7 @@
         this.gl.deleteBuffer(mesh.ebo);
       }
       this.vesselKey = key;
-      this.vesselMesh = { ...this.geo.shellMeshes(model), lamp: model.lamp, nose: model.nose, stern: model.stern };
+      this.vesselMesh = { ...this.geo.hullMeshes(model), lamp: model.lamp, nose: model.nose, stern: model.stern, dock: model.dock };
       return this.vesselMesh;
     }
 
@@ -2767,21 +2764,21 @@
             this.drawMesh(this.geo.tower, this.modelMat, hull, 0.6, 1.0, themeIdx, tAnim, isLight ? 0.40 : 0.55, stationAlpha, genesisRadius);
             this.drawMesh(this.geo.towerLight, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
           }
-          // Both shells use the station's own tints, panel edges and emissive gold.
-          const drawShell = (shell, alpha, active) => {
-            for (const { mesh, tint } of shell.parts) {
-              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.24 : 0.20, alpha, 99.0);
+          // The mothership and the craft use the station's own tints, panel edges and emissive gold.
+          const drawHull = (hull, alpha, active) => {
+            for (const { mesh, tint } of hull.parts) {
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.26 : 0.16, alpha, 99.0);
             }
-            this.drawMesh(shell.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
-            if (shell.berths) this.drawMesh(shell.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
+            this.drawMesh(hull.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
+            if (hull.berths) this.drawMesh(hull.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
           };
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
-            drawShell(this.vesselMesh, vessel.alpha, 0.55);
+            drawHull(this.vesselMesh, vessel.alpha, 0.55);
           }
           for (const c of craft) {
             this.aimMatrix(this.modelMat, c.pos, c.dir, c.spin, c.scale);
-            drawShell(this.geo.craft, c.alpha, 0.7);
+            drawHull(this.geo.craft, c.alpha, 0.7);
           }
         }
 
