@@ -3430,6 +3430,7 @@ const truthNebula = {
 function initTruthNebulaData(data) {
   if (!data || !Array.isArray(data.stars) || !data.stars.length) return;
   truthNebula.proofModules = data.proof_modules || {};
+  truthNebula.sourceCommit = data.source_commit;
   truthNebula.releaseModuleCount = data.counts?.truth_nodes;
   truthNebula.counts = data.counts || null;
   truthNebula.clusters = Array.isArray(data.clusters) ? data.clusters : [];
@@ -3588,6 +3589,7 @@ async function fetchLean4Human() {
 function initLean4Human(data) {
   const api = frontierApi();
   lean4human.data = data;
+  lean4human.problemIndices = new Map(data.problems.map((p, idx) => [p[0], idx]));
   lean4human.key = `${data.synced_at}:${data.problems.length}`;
   lean4human.stars = null;
   lean4human.patrol = api.patrol(data);
@@ -3613,7 +3615,6 @@ function initLean4Human(data) {
 function indexFrontierUses() {
   if (!lean4human.loaded || !truthNebula.loaded) return;
   lean4human.uses = frontierApi().proofUses(lean4human.data, truthNebula.proofModules);
-  lean4human.problemIndices = new Map(lean4human.data.problems.map((p, idx) => [p[0], idx]));
 }
 
 function renderVesselCta() {
@@ -4117,27 +4118,63 @@ function litHint(index) {
   return `${lines[0]} · ${lines[1]} · ${L('点击打开署名回执 ↗', 'Click for its inscription ↗')}`;
 }
 
+function frontierCardPosition(anchor) {
+  const bounds = galaxyDetail.bounds || { left: 12, top: 100, right: window.innerWidth - 12, bottom: window.innerHeight - 60 };
+  const at = anchor || galaxyDetail.cardAnchor || { x: bounds.left + 40, y: bounds.top + 60 };
+  return { at, bounds };
+}
+
+async function openFrontierModule(idx, at) {
+  await loadGalaxyDetails(true);
+  const star = truthNebula.stars[idx];
+  if (star) openGalaxyNode({ kind: 'star', idx, cid: star[3], nx: star[0] / 1000, ny: star[1] / 1000, nz: star[2] / 1000, x: at.x, y: at.y });
+}
+
+function openMathesisPaper(paper, anchor) {
+  const { at, bounds } = frontierCardPosition(anchor);
+  const actions = [];
+  for (const target of paper.targets) {
+    const idx = lean4human.problemIndices.get(target.problem);
+    if (idx !== undefined) actions.push({
+      label: L('形式化目标 · ', 'Formalization target · ') + lean4human.data.problems[idx][3],
+      title: target.problem + '\n' + target.digest,
+      open: () => openLitProblem(idx, at)
+    });
+  }
+  if (paper.source) {
+    const source = paper.source;
+    const idx = source.revision === truthNebula.sourceCommit ? truthNebula.proofModules[source.module] : undefined;
+    actions.push({
+      label: L('论文 Lean 来源 · ', 'Paper Lean source · ') + source.module,
+      title: source.revision,
+      open: () => Number.isInteger(idx) ? openFrontierModule(idx, at) : window.open(source.url, '_blank', 'noopener')
+    });
+  }
+  renderGalaxyNodeCard({ badge: 'Mathesis', title: paper.title, module: paper.work,
+    meta: ['v' + paper.version], href: paper.paper_url, linkLabel: L('论文原文 ↗', 'Open paper ↗'), actions }, at.x, at.y, bounds);
+}
+
 function openLitProblem(index, anchor) {
   const problem = lean4human.data.problems[index];
   if (!problem) return;
   const id = problem[0];
   const href = frontierApi().problemUrl(curLang(), id);
-  const edges = lean4human.uses?.byProblem.get(id);
-  if (!edges?.length) { window.open(href, '_blank', 'noopener'); return; }
-  const bounds = galaxyDetail.bounds || { left: 12, top: 100, right: window.innerWidth - 12, bottom: window.innerHeight - 60 };
-  const at = anchor || galaxyDetail.cardAnchor || { x: bounds.left + 40, y: bounds.top + 60 };
+  const edges = lean4human.uses?.byProblem.get(id) || [];
+  const papers = (lean4human.data.mathesis?.papers || []).filter(paper => paper.targets.some(target => target.problem === id));
+  if (!edges.length && !papers.length) { window.open(href, '_blank', 'noopener'); return; }
+  const { at, bounds } = frontierCardPosition(anchor);
   const actions = edges.map(edge => ({
     label: L('使用 ', 'Uses ') + edge.path,
     title: edge.declarations.join('\n') + '\n' + edge.revision,
-    open: async () => {
-      await loadGalaxyDetails(true);
-      const s = truthNebula.stars[edge.idx];
-      openGalaxyNode({ kind: 'star', idx: edge.idx, cid: s[3], nx: s[0] / 1000, ny: s[1] / 1000, nz: s[2] / 1000, x: at.x, y: at.y });
-    }
+    open: () => openFrontierModule(edge.idx, at)
   }));
+  for (const paper of papers) actions.push({
+    label: L('原始论文 · ', 'Source paper · ') + paper.title,
+    title: paper.work + ' v' + paper.version,
+    open: () => openMathesisPaper(paper, at)
+  });
   renderGalaxyNodeCard({ badge: 'Lean4Human', title: problem[3], module: id,
-    meta: [edges[0].proofSha], href, linkLabel: L('首解回执 ↗', 'First-solution receipt ↗'), actions }, at.x, at.y, bounds);
-
+    meta: edges.length ? [edges[0].proofSha] : [], href, linkLabel: L('命题与回执 ↗', 'Proposition and receipt ↗'), actions }, at.x, at.y, bounds);
 }
 
 // Fly the view to one of the picked discoverer's galaxies, or back out to the panorama.
@@ -4609,6 +4646,19 @@ function openVesselCard(hit, quiet = false) {
     ), 'gnc-summary'),
     stats
   ];
+
+  const papers = lean4human.data.mathesis?.papers || [];
+  if (papers.length) {
+    const section = element('details', '', 'vc-person');
+    section.append(element('summary', L('关联的 Mathesis 论文', 'Linked Mathesis papers')));
+    for (const paper of papers) {
+      const button = element('button', paper.title + ' · v' + paper.version, 'vc-chip');
+      button.type = 'button';
+      button.addEventListener('click', () => openMathesisPaper(paper));
+      section.append(button);
+    }
+    parts.push(section);
+  }
 
   if (lean4human.uses?.byProblem.size) {
     const section = element('details', '', 'vc-person');

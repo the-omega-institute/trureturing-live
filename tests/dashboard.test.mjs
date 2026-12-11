@@ -1542,3 +1542,28 @@ test('a citing proposition opens its real module and the module links back to th
     assert.equal(card.querySelector('h3').textContent,'New proposition');
   } finally { dom.window.close(); }
 });
+
+test('a Mathesis paper opens its original topic and its version-pinned source', async () => {
+  const {dom, win, doc} = await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/frontier.js', import.meta.url), 'utf8'));
+    const id = 'L4H-20261211-120000-D0D0-Topic';
+    const revision = 'a'.repeat(40);
+    const paper = {work:'exact-work', version:2, title:'Published paper', paper_url:'https://mathesis.example/papers/exact-work?version=2',
+      targets:[{problem:id,digest:'b'.repeat(64)}], source:{module:'D1/Alpha',revision,url:'https://github.com/the-omega-institute/trureturing/blob/'+revision+'/D1/Alpha.lean'}};
+    win.initLean4Human({synced_at:stamp, counts:{}, problems:[[id,0,0,'Frozen proposition',-1,'','',0]], discoverers:[], mathesis:{papers:[paper]}});
+    win.openMathesisPaper(paper);
+    const card = doc.querySelector('#galaxy-node-card');
+    assert.equal(card.querySelector('a').href,paper.paper_url);
+    const sourceButton = [...card.querySelectorAll('button')].find(b => b.textContent.includes('D1/Alpha'));
+    let opened;
+    win.open = href => { opened = href; };
+    sourceButton.click();
+    assert.equal(opened,paper.source.url);
+    [...card.querySelectorAll('button')].find(b => b.textContent.includes('Frozen proposition')).click();
+    assert.match(card.textContent,/Frozen proposition/);
+    assert.ok(card.querySelector('a').href.includes(id));
+    [...card.querySelectorAll('button')].find(b => b.textContent.includes('Published paper')).click();
+    assert.equal(card.querySelector('a').href,paper.paper_url);
+  } finally { dom.window.close(); }
+});

@@ -1560,6 +1560,7 @@ dependencies = [
  "clap",
  "flate2",
  "live-harness",
+ "percent-encoding",
  "regex",
  "reqwest",
  "serde",
