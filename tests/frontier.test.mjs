@@ -89,16 +89,28 @@ test('a constellation is one tree, each proposition tied to an earlier one',()=>
   assert.deepEqual(edges,[[0,1],[0,3],[1,4],[3,5]]);
 });
 
-test('the mothership grows with its crew and lights one berth per docked discoverer',()=>{
+test('the mothership is a shell with a chamber and a berth light for every docked discoverer',()=>{
   const small=api.vessel(2,2),large=api.vessel(40,40);
-  assert.equal(small.bands.length,2);
-  assert.equal(small.berths.length,2*8);
-  assert.equal(large.berths.length,40*8);
-  assert.ok(large.stern>small.stern&&large.hull.length>small.hull.length);
-  assert.ok(large.bands[0].faces.length>small.bands[0].faces.length);
+  const bead=small.berths.length/2;
+  assert.ok(Number.isInteger(bead)&&bead>0);
+  assert.equal(api.vessel(7,5).berths.length,5*bead);
+  // One chamber for each discoverer and one standing open: seven septa more for seven more aboard.
+  assert.ok(api.vessel(14,14).parts.amber.length>api.vessel(7,7).parts.amber.length);
+  assert.equal(large.berths.length,33*bead);
   assert.ok(api.vesselScale(40)>api.vesselScale(2));
   assert.ok(api.tempo(40)>api.tempo(2));
-  for(const mesh of [small.hull,small.light,small.berths,...small.bands.map(band=>band.faces),api.tower().frame,api.tower().light,api.craft().hull])
+  for(const model of [small,large,api.craft()]){
+    assert.deepEqual(Object.keys(model.parts),['cyan','violet','amber']);
+    assert.ok(model.lamp.every(Number.isFinite));
+    for(const mesh of [...Object.values(model.parts),model.light,model.berths])
+      for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
+  }
+  // The whole shell lies within reach of its centre, and its mouth faces +X.
+  let reach=0;
+  for(const mesh of Object.values(small.parts))for(const [points] of mesh)for(const point of points)reach=Math.max(reach,Math.hypot(...point));
+  assert.ok(reach<1.5,`reach ${reach}`);
+  assert.ok(small.mouth[0]>small.lamp[0]-0.2);
+  for(const mesh of [api.tower().frame,api.tower().light])
     for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
 });
 

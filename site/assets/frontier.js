@@ -383,95 +383,121 @@ const Lean4HumanFrontier = (() => {
       }
     }
   }
-  // A flat plate: the planar polygon `points` given thickness along `normal`.
-  function plate(out, points, normal, thick, faceMat, edgeMat) {
-    const e1 = points[1].map((v, i) => v - points[0][i]), e2 = points[2].map((v, i) => v - points[0][i]);
-    const n = cross(e1, e2);
-    const loop = n[0] * normal[0] + n[1] * normal[1] + n[2] * normal[2] > 0 ? points : points.slice().reverse();
-    const top = loop.map(p => p.map((v, i) => v + normal[i] * thick / 2));
-    const bottom = loop.map(p => p.map((v, i) => v - normal[i] * thick / 2));
-    out.push([top, faceMat], [bottom.slice().reverse(), faceMat]);
-    for (let i = 0; i < loop.length; i++) {
-      const j = (i + 1) % loop.length;
-      out.push([[top[i], bottom[i], bottom[j], top[j]], edgeMat]);
-    }
-  }
-  // An octahedral truss along the frame's axis: triangles of three nodes, each turned sixty
-  // degrees from the one before and braced to it, so every bay is an octahedron.
-  function truss(out, frame, t0, t1, radius, bays, width, mat) {
-    const node = (k, i) => at(frame, t0 + ((t1 - t0) * k) / bays, radius, (i / 3) * TAU + (k * Math.PI) / 3);
-    for (let k = 0; k <= bays; k++) {
-      for (let i = 0; i < 3; i++) {
-        strut(out, node(k, i), node(k, (i + 1) % 3), width, mat);
-        if (k === bays) continue;
-        strut(out, node(k, i), node(k + 1, i), width, mat);
-        strut(out, node(k, i), node(k + 1, (i + 2) % 3), width, mat);
+  // A planispiral shell, the form of the mothership and of every discoverer's craft. The centre
+  // of its tube runs along a logarithmic spiral in the xy-plane and the tube's radius grows in
+  // the same ratio, so each turn is the turn before enlarged by `WHORL`. The mouth faces +X.
+  // Chambers are equal angles of the spiral, divided by inlaid septa; the last stretch before the
+  // mouth is the open body chamber. Every section lags behind its keel by `SWEEP` at the inner
+  // wall, which curves the septa on the flanks and draws the keel forward over the mouth.
+  // Faces are grouped by the station's tints and carry the surface normals of the shell.
+  const WHORL = 3;
+  const GIRTH = 0.56;
+  const FLANK = 0.90;
+  const SWEEP = 0.52;
+  const BERTH = 1.78;
+  const MOUTH = -Math.PI / 2;
+  function shell({ reach, turns, chambers, lit, sides, stride, centre }) {
+    const cyan = [], violet = [], amber = [], light = [], berths = [];
+    const body = (80 * Math.PI) / 180;
+    const start = MOUTH - turns * TAU;
+    const radius = theta => reach * WHORL ** ((theta - MOUTH) / TAU);
+    const surface = (angle, phi, lift = 1) => {
+      const r = radius(angle), tube = GIRTH * r * lift;
+      const out = r + tube * Math.cos(phi);
+      return [centre[0] + out * Math.cos(angle), centre[1] + out * Math.sin(angle), tube * FLANK * Math.sin(phi)];
+    };
+    const lag = phi => -SWEEP * Math.sin(phi / 2) ** 2;
+    const point = (theta, phi, lift = 1) => surface(theta + lag(phi), phi, lift);
+    const normal = (theta, phi) => {
+      const angle = theta + lag(phi), h = 1e-3;
+      const a = surface(angle + h, phi), b = surface(angle - h, phi);
+      const c = surface(angle, phi + h), d = surface(angle, phi - h);
+      const u = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], v = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const length = Math.hypot(...n) || 1;
+      return n.map(x => x / length);
+    };
+    const sector = i => -Math.PI + (i / sides) * TAU;
+    const strip = (t0, t1, paint) => {
+      for (let i = 0; i < sides; i++) {
+        const p0 = sector(i), p1 = sector(i + 1);
+        const [group, material] = paint(Math.abs((p0 + p1) / 2));
+        const corners = [[t0, p0], [t1, p0], [t1, p1], [t0, p1]];
+        group.push([corners.map(([t, p]) => point(t, p)), material, corners.map(([t, p]) => normal(t, p))]);
+      }
+    };
+    const span = (from, to, paint) => {
+      for (let n = Math.max(1, Math.ceil((to - from) / stride)), j = 0; j < n; j++) {
+        strip(from + ((to - from) * j) / n, from + ((to - from) * (j + 1)) / n, paint);
+      }
+    };
+    const keel = 0.30;
+    const plain = phi => (phi < keel ? [cyan, 2] : [cyan, 1]);
+    // The first turns are closed by a cone and left plain: the chambers fill the last turn and a
+    // little more, where each is large enough to carry a lamp.
+    const first = MOUTH - body - Math.min(turns - 0.4, 1.15) * TAU;
+    cyan.push(...Array.from({ length: sides }, (_, i) => [[point(start, sector(i + 1)), point(start, sector(i)), point(start, 0, 0)], 1]));
+    span(start, first, plain);
+    const each = (MOUTH - body - first) / chambers;
+    const septum = Math.min(each * 0.07, 0.045);
+    for (let k = 0; k < chambers; k++) {
+      const from = first + k * each;
+      strip(from, from + septum, () => [amber, 4]);
+      // A violet flame crosses the flank behind each septum.
+      const flame = from + septum + (each - septum) * 0.36;
+      span(from + septum, flame, phi => (phi < keel ? [cyan, 2] : phi < 2.2 ? [violet, 1] : [cyan, 1]));
+      span(flame, from + each, plain);
+      // A lamp on either flank for the discoverer berthed in this chamber, set on the shoulder
+      // towards the axis, which the next turn of the shell leaves uncovered.
+      if (k < lit) {
+        const mid = from + septum + (each - septum) * 0.68;
+        for (const phi of [-BERTH, BERTH]) {
+          const o = point(mid, phi), f = normal(mid, phi);
+          const along = point(mid + 0.01, phi).map((x, i) => x - o[i]);
+          const lean = along[0] * f[0] + along[1] * f[1] + along[2] * f[2];
+          const flat = along.map((x, i) => x - lean * f[i]), span = Math.hypot(...flat);
+          const u = flat.map(x => x / span);
+          const v = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+          const size = radius(mid + lag(phi)) * Math.min(0.095, each * 0.20);
+          revolve(berths, { o, f, u, v }, [[-0.3 * size, size], [0.30 * size, 0.88 * size], [0.62 * size, 0.52 * size], [0.76 * size, 0]], 10, 3);
+        }
       }
     }
-  }
-  // The Fibonacci word over long (1) and short (0): the spacing of a one-dimensional Fibonacci
-  // chain, long to short as the golden ratio.
-  const PHI = (1 + Math.sqrt(5)) / 2;
-  const GOLDEN_ANGLE = TAU * (1 - 1 / PHI);
-  function fibonacciWord(count) {
-    const word = [];
-    for (let k = 1; word.length < count; k++) word.push(Math.floor((k + 1) / PHI) - Math.floor(k / PHI));
-    return word;
-  }
-  // A swept delta sail in the plane through the axis at `angle`: root along the axis from
-  // `front` back to `back`, rising to `span` at the trailing edge. It is cut across into panels
-  // whose widths follow the Fibonacci word.
-  function sail(out, frame, angle, front, back, root, span, panels, thick, faceMat, edgeMat) {
-    const word = fibonacciWord(panels);
-    const total = word.reduce((sum, long) => sum + (long ? PHI : 1), 0);
-    const normal = frame.u.map((u, i) => -u * Math.sin(angle) + frame.v[i] * Math.cos(angle));
-    const gap = 0.11 / panels;
-    let run = 0;
-    for (const long of word) {
-      const u0 = run / total + gap;
-      run += long ? PHI : 1;
-      const u1 = run / total - gap;
-      const corner = (u, high) => at(frame, front + (back - front) * u, high ? root + (span - root) * u : root, angle);
-      plate(out, [corner(u0, false), corner(u1, false), corner(u1, true), corner(u0, true)], normal, thick, faceMat, edgeMat);
+    // The body chamber, its lip, the wall inside it and the lamp in the mouth.
+    strip(MOUTH - body, MOUTH - body + septum, () => [amber, 4]);
+    span(MOUTH - body + septum, MOUTH, plain);
+    const ringAt = (theta, lift) => Array.from({ length: sides }, (_, i) => point(theta, sector(i), lift));
+    const lip = [ringAt(MOUTH, 1), ringAt(MOUTH + 0.05, 1.09), ringAt(MOUTH + 0.085, 1.06), ringAt(MOUTH + 0.085, 0.93), ringAt(MOUTH - 0.14, 0.86)];
+    const tones = [[cyan, 2], [amber, 4], [cyan, 2], [violet, 5]];
+    for (let j = 0; j < lip.length - 1; j++) {
+      for (let i = 0; i < sides; i++) {
+        const k = (i + 1) % sides;
+        tones[j][0].push([[lip[j][i], lip[j + 1][i], lip[j + 1][k], lip[j][k]], tones[j][1]]);
+      }
     }
+    const lamp = surface(MOUTH - 0.30, 0, 0);
+    for (let i = 0; i < sides; i++) light.push([[lip[4][i], lamp, lip[4][(i + 1) % sides]], 3]);
+    // The axis of the spiral carries a titanium boss with a gold cap on either side.
+    const size = reach / 0.8;
+    const axle = { o: [centre[0], centre[1], 0], f: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] };
+    const boss = [[-0.098, 0], [-0.090, 0.046], [-0.066, 0.092], [-0.030, 0.118], [0.030, 0.118], [0.066, 0.092], [0.090, 0.046], [0.098, 0]]
+      .map(([t, r]) => [t * size, r * size]);
+    revolve(cyan, axle, boss.slice(1, -1), 20, 2);
+    revolve(amber, axle, boss.slice(0, 2), 20, 4);
+    revolve(amber, axle, boss.slice(-2), 20, 4);
+    return { parts: { cyan, violet, amber }, light, berths, lamp, mouth: surface(MOUTH, 0, 0) };
   }
 
-  // The mothership, nose along +X: an expedition ship. A lance carries the lamp ahead of a
-  // faceted command module; behind it runs an octahedral truss to the engine. Three swept delta
-  // sails turn slowly about the truss and three small foreplanes turn the other way about the
-  // module, their panels spaced by the Fibonacci word. Every discoverer has a berth light on the
-  // truss, placed by the golden angle. More discoverers lengthen the truss, add bays and panels,
-  // widen the sails and scale the whole ship.
-  const MODULE = 0.28;
+  // The mothership: a shell with one chamber for every discoverer and one more standing open
+  // for the next. A discoverer's chamber carries a berth light on the keel once their craft has
+  // docked. More discoverers add chambers and scale the whole shell.
   function vessel(crew, docked) {
-    const hull = [], light = [], berths = [];
-    const grow = Math.log2(1 + crew);
-    const length = 1.25 + 0.11 * grow;
-    const stern = MODULE - length;
-    const girder = 0.12;
-    revolve(hull, along, [[MODULE - 0.02, 0], [MODULE + 0.04, 0.18], [MODULE + 0.34, 0.18], [MODULE + 0.40, 0.12], [1.55, 0]], 6, [5, 1, 5, 1]);
-    truss(hull, along, MODULE, stern, girder, Math.max(4, Math.round(length / (girder * Math.SQRT2))), 0.011, 2);
-    revolve(hull, along, [[stern - 0.24, 0], [stern - 0.22, 0.23], [stern - 0.02, 0.13], [stern + 0.03, 0]], 6, [5, 2, 5]);
-    revolve(light, along, [[1.49, 0], [1.56, 0.05], [1.66, 0]], 6, 3);
-    revolve(light, along, [[stern - 0.36, 0], [stern - 0.26, 0.14], [stern - 0.245, 0]], 6, 3);
-    const shown = Math.min(docked, 96);
-    for (let k = 0; k < shown; k++) {
-      const x = MODULE - 0.08 - ((k + 0.5) / Math.max(shown, 8)) * (length - 0.16);
-      revolve(berths, { ...along, o: at(along, x, girder + 0.075, k * GOLDEN_ANGLE) }, [[-0.05, 0], [0, 0.04], [0.05, 0]], 4, 3);
-    }
-    const panels = crew >= 144 ? 21 : crew >= 21 ? 13 : 8;
-    const span = 0.85 + 0.07 * grow;
-    const sails = [], foreplanes = [];
-    for (let i = 0; i < 3; i++) {
-      sail(sails, along, (i / 3) * TAU, MODULE - 0.10, stern + 0.12, girder + 0.05, span, panels, 0.018, 1, 4);
-      sail(foreplanes, along, (i / 3) * TAU + Math.PI / 3, MODULE + 0.36, MODULE + 0.06, 0.19, 0.50, 5, 0.016, 5, 4);
-    }
-    for (const x of [MODULE - 0.10, stern + 0.12]) ring(sails, along, x, girder + 0.045, 0.013, 6, 2);
-    for (const x of [MODULE + 0.36, MODULE + 0.06]) ring(foreplanes, along, x, 0.188, 0.012, 6, 2);
-    return {
-      hull, light, berths, bands: [{ faces: sails }, { faces: foreplanes }],
-      nose: 1.66, stern: 0.36 - stern, dock: MODULE - length / 2
-    };
+    const chambers = Math.max(6, Math.min(34, crew + 1));
+    const model = shell({
+      reach: 0.80, turns: 2.5, chambers, lit: Math.min(docked, chambers - 1), sides: 28, stride: 0.10, centre: [0.20, 0.27]
+    });
+    // `nose` is the lamp's distance ahead of the centre and `stern` the shell's radius.
+    return { ...model, nose: 0.78, stern: 1.0 };
   }
   // Size of the mothership and pace of its patrol, both growing with the number of discoverers.
   const vesselScale = crew => 0.98 + 0.09 * Math.log2(1 + crew);
@@ -500,18 +526,9 @@ const Lean4HumanFrontier = (() => {
     }
     return { frame, light };
   }
-  // A discoverer's craft, nose along +X: the mothership's lance and module with three fixed fins.
+  // A discoverer's craft: a young shell of a single chamber, which docks as a chamber of the mothership.
   function craft() {
-    const hull = [], light = [];
-    revolve(hull, along, [[-0.30, 0], [-0.26, 0.085], [0.10, 0.085], [0.14, 0.06], [0.62, 0]], 6, [5, 1, 5, 1]);
-    for (let i = 0; i < 3; i++) {
-      const angle = (i / 3) * TAU;
-      const normal = [0, -Math.sin(angle), Math.cos(angle)];
-      plate(hull, [at(along, -0.02, 0.085, angle), at(along, -0.30, 0.085, angle), at(along, -0.30, 0.30, angle)], normal, 0.016, 1, 4);
-    }
-    revolve(light, along, [[0.58, 0], [0.62, 0.035], [0.68, 0]], 6, 3);
-    revolve(light, along, [[-0.40, 0], [-0.34, 0.05], [-0.30, 0]], 6, 3);
-    return { hull, light };
+    return shell({ reach: 0.30, turns: 1.6, chambers: 3, lit: 1, sides: 16, stride: 0.22, centre: [0.075, 0.10] });
   }
 
   const locale = lang => (lang === 'zh' ? 'zh' : 'en');
