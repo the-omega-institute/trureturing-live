@@ -2755,13 +2755,14 @@
         // Lean4Human: launch tower on the station, mothership among the galaxies, craft in flight.
         if (this.geo.tower) {
           const lamp = isMatrix ? [0.66, 1.0, 0.46] : (isLight ? [0.72, 0.46, 0.08] : this.geo.tints.amber);
-          if (tower && stationAlpha > 0.04) {
+          const towerAlpha = tower ? stationAlpha * (tower.alpha ?? 1) : 0;
+          if (towerAlpha > 0.04) {
             const ts = tower.scale || 1;
             M4.compose(this.modelMat, tower.x, tower.y, tower.z, 0, 0, 0, ts, ts, ts);
             for (const { mesh, tint } of this.geo.tower.parts) {
-              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], 0.6, 1.0, themeIdx, tAnim, isLight ? 0.30 : 0.26, stationAlpha, genesisRadius);
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], 0.6, 1.0, themeIdx, tAnim, isLight ? 0.30 : 0.26, towerAlpha, genesisRadius);
             }
-            this.drawMesh(this.geo.tower.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, stationAlpha, genesisRadius);
+            this.drawMesh(this.geo.tower.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, towerAlpha, genesisRadius);
           }
           // The mothership and the craft use the station's own tints, panel edges and emissive gold.
           const drawHull = (hull, alpha, active) => {
