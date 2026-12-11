@@ -54,6 +54,33 @@ test('profiles read verdicts, galaxies and inscription order from the ledger',()
   }
 });
 
+test('ledger propositions take their places inside each galaxy, lit ones round its hubs',async()=>{
+  const nebula=JSON.parse(await readFile(new URL('../site/data/truth-nebula.v1.json',import.meta.url),'utf8'));
+  const placed=api.stars(ledger,nebula.clusters,nebula.stars);
+  assert.equal(placed.length,ledger.problems.length);
+  const tiers=[0,0],count=[0,0];
+  for(const cluster of nebula.clusters.filter(c=>c.name!=='Other')){
+    const centre=cluster.center.map(v=>v/1000);
+    const flat=p=>Math.hypot(p[0]-centre[0],p[2]-centre[2]);
+    const own=nebula.stars.filter(s=>s[3]===cluster.id);
+    const reach=Math.max(...own.map(s=>flat(s.map(v=>v/1000))));
+    const mine=placed.filter(p=>p&&p[3]===cluster.id);
+    const lit=mine.filter(p=>p[4]>0),open=mine.filter(p=>p[4]===0);
+    assert.ok(lit.every(p=>flat(p)<=reach+0.05),`lit propositions stay inside galaxy ${cluster.id}`);
+    const mean=list=>list.reduce((sum,p)=>sum+flat(p),0)/Math.max(1,list.length);
+    if(lit.length&&open.length)assert.ok(mean(open)>mean(lit),`open propositions lie further out in galaxy ${cluster.id}`);
+    // Nearest module of each proposition: lit ones sit by modules of a higher dependency tier.
+    for(const [slot,list] of [[0,lit],[1,open]])for(const p of list){
+      let best=null,bestD=Infinity;
+      for(const s of own){const d=(s[0]/1000-p[0])**2+(s[2]/1000-p[2])**2;if(d<bestD){bestD=d;best=s;}}
+      tiers[slot]+=best[6];count[slot]++;
+    }
+  }
+  assert.ok(tiers[0]/count[0]>tiers[1]/count[1]);
+  // Without the module list the propositions still fill a loose disc.
+  assert.equal(api.stars(ledger,nebula.clusters).filter(Boolean).length,placed.filter(Boolean).length);
+});
+
 test('a constellation is one tree, each proposition tied to an earlier one',()=>{
   const positions=[[0,0,0,1],[1,0,0,1],null,[0.1,0,0,2],[0.9,0.1,0,1],[0.12,0,0,2]];
   const edges=plain(api.constellation(positions));
@@ -65,11 +92,13 @@ test('a constellation is one tree, each proposition tied to an earlier one',()=>
 test('the mothership grows with its crew and lights one berth per docked discoverer',()=>{
   const small=api.vessel(2,2),large=api.vessel(40,40);
   assert.equal(small.bands.length,2);
-  assert.equal(small.bands[0].berths.length+small.bands[1].berths.length,2*8);
-  assert.equal(large.bands[0].berths.length+large.bands[1].berths.length,40*8);
+  assert.equal(small.berths.length,2*8);
+  assert.equal(large.berths.length,40*8);
+  assert.ok(large.stern>small.stern&&large.hull.length>small.hull.length);
+  assert.ok(large.bands[0].faces.length>small.bands[0].faces.length);
   assert.ok(api.vesselScale(40)>api.vesselScale(2));
   assert.ok(api.tempo(40)>api.tempo(2));
-  for(const mesh of [small.hull,small.light,...small.bands.map(band=>band.faces),api.tower().frame,api.tower().light,api.craft().hull])
+  for(const mesh of [small.hull,small.light,small.berths,...small.bands.map(band=>band.faces),api.tower().frame,api.tower().light,api.craft().hull])
     for(const [points] of mesh)assert.ok(points.length>=3&&points.every(point=>point.every(Number.isFinite)));
 });
 

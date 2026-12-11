@@ -3524,20 +3524,22 @@ async function fetchTruthNebula() {
 
 // ============================================================================
 // LEAN4HUMAN MOTHERSHIP
-// The public Lean4Human ledger drawn around the Truth DAG galaxies: settled
-// propositions form a gold rim, open ones lie unlit beyond it. The mothership
+// The public Lean4Human ledger drawn inside the Truth DAG galaxies: settled
+// propositions are warm stars round each galaxy's dependency hubs, open ones
+// lie unlit at its edge. The mothership
 // patrols above the galaxies and holds its lamp on one proposition at a time.
 // Every inscribed discoverer is aboard, with a berth light on the ship and a
 // form of their own built from their record; picking one in the ship's card
-// draws their solved propositions in the sky as one connected constellation.
+// flies the view to the galaxy they lit most and marks their solved propositions there.
 // A launch tower on the station sends each new discoverer's craft up to dock.
 // ============================================================================
 const lean4human = {
   loaded: false, loading: false, data: null, key: '', stars: null,
   patrol: [], crew: [], alpha: 0, screen: null,
   nav: { at: 0, to: null, since: 0 }, queue: [], flight: null, docked: 0, burst: 0,
-  picked: null, cardHit: null, hero: 0
+  picked: null, cardHit: null, hero: 0, starsKey: '', zoomBy: false, lit: [], litHover: null, chipCid: undefined, cardSkin: undefined
 };
+const pickedCrew = () => (lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) || null : null);
 const frontierApi = () => (typeof window !== 'undefined' ? window.Lean4HumanFrontier : null) || null;
 const LAUNCH_TOWER = [2.35, 0.0, 7.2];
 const TOWER_SCALE = 0.86;
@@ -3612,8 +3614,13 @@ function renderVesselCta() {
 function frontierForEngine() {
   const api = frontierApi();
   if (!api || !lean4human.loaded || !truthNebula.loaded) return null;
-  lean4human.stars ||= api.stars(lean4human.data, truthNebula.clusters);
-  return { key: lean4human.key, stars: lean4human.stars };
+  const key = `${lean4human.key}:${truthNebula.stars.length}`;
+  if (lean4human.starsKey !== key) {
+    lean4human.stars = api.stars(lean4human.data, truthNebula.clusters, truthNebula.stars);
+    lean4human.starsKey = key;
+    for (const c of lean4human.crew) c.edges = null;
+  }
+  return { key, stars: lean4human.stars };
 }
 
 function frontierWorld(index) {
@@ -3711,7 +3718,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
     pos, dir, scale, spin: still ? 0.6 : nowMs / 2600, alpha: lean4human.alpha * clear,
-    sky: lean4human.alpha, nose: mesh.nose, dock: mesh.dock, holding, beam, still,
+    sky: lean4human.alpha, nose: mesh.nose, stern: mesh.stern, dock: mesh.dock, holding, beam, still,
     target: lean4human.patrol[holding ? nav.at : nav.to],
     star: holding ? a.star : b.star
   };
@@ -3863,7 +3870,7 @@ function formCanvas(crew, width, height, small) {
   return { canvas, paint };
 }
 
-// A picked discoverer's solved propositions, each tied to the nearest one they inscribed earlier.
+// Edges of a picked discoverer's tree: each solved proposition tied to the nearest one inscribed earlier.
 function crewConstellation(crew) {
   const api = frontierApi();
   if (!crew.edges && lean4human.stars) {
@@ -3872,25 +3879,65 @@ function crewConstellation(crew) {
   return crew.edges || [];
 }
 
-function drawConstellation(ctx, crew, pose, isLight, gold, maxSafeX, h) {
+// Verdicts and inscription order of a discoverer's solved propositions, by galaxy.
+function crewLit(crew) {
+  if (!crew.lit) {
+    const problems = lean4human.data.problems;
+    crew.lit = new Map();
+    crew.solved.forEach((index, order) => {
+      const cid = problems[index][2];
+      if (!crew.lit.has(cid)) crew.lit.set(cid, { proved: 0, disproved: 0, orders: [] });
+      const g = crew.lit.get(cid);
+      if (problems[index][1] === 2) g.disproved++; else g.proved++;
+      g.orders.push(order);
+    });
+  }
+  return crew.lit;
+}
+
+// The picked discoverer's solved propositions where they lie in the galaxies: gold for proved,
+// amber for disproved, each tied to the nearest one they inscribed earlier. In a galaxy's main
+// view their latest inscriptions there are named; every other galaxy they lit carries a tag.
+function drawCrewSky(ctx, w, h, isLight, isBlueprint, maxSafeX) {
   const gl = holoCam.gl;
-  const edges = crewConstellation(crew);
-  const dense = clamp01((crew.solved.length - 40) / 400);
-  // The card is docked on the left while a discoverer is picked.
+  const crew = pickedCrew();
+  lean4human.lit = [];
+  syncCrewChips();
+  if (!crew || !gl?.frontierStars?.length || holoCam.fullAtlasAlpha > 0.35) return;
+  const K = clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
+  if (K < 0.05) return;
+  const gold = isLight ? [150, 96, 14] : isBlueprint ? [168, 245, 112] : [250, 216, 150];
+  const amber = isLight ? [176, 72, 24] : isBlueprint ? [110, 236, 176] : [250, 160, 108];
+  const halo = isLight ? 'rgba(250, 247, 240, 0.92)' : 'rgba(4, 8, 14, 0.88)';
+  const zoomCid = holoCam.galaxyMainCid;
+  const zoomed = zoomCid != null;
   const card = $('#vessel-card');
-  const left = card && !card.hidden ? card.offsetLeft + card.offsetWidth + 14 : 24;
+  const bounds = {
+    left: card && !card.hidden ? card.offsetLeft + card.offsetWidth + 12 : 20,
+    top: zoomed ? 108 : 48, right: maxSafeX, bottom: h - 64
+  };
+  const problems = lean4human.data.problems;
+  const lit = crewLit(crew);
   const points = crew.solved.map(index => {
     const world = frontierWorld(index);
     const p = world && gl.project(world[0], world[1], world[2]);
-    return p && p.x > left - 6 && p.x < maxSafeX && p.y > 40 && p.y < h - 60 ? p : null;
+    return p && p.x > bounds.left && p.x < bounds.right && p.y > bounds.top && p.y < bounds.bottom ? p : null;
   });
-  const problems = lean4human.data.problems;
-  ctx.lineWidth = 0.9 - dense * 0.3;
-  for (const [from, to] of edges) {
+  const cidOf = i => problems[crew.solved[i]][2];
+  const dense = cid => clamp01((lit.get(cid).orders.length - 40) / 400);
+  const near = cid => !zoomed || cid === zoomCid;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. The tree: one line from each proposition to the nearest one inscribed before it.
+  for (const [from, to] of crewConstellation(crew)) {
     const a = points[from], b = points[to];
     if (!a || !b) continue;
-    const far = problems[crew.solved[from]][2] !== problems[crew.solved[to]][2];
-    ctx.strokeStyle = rgba(far ? gold : galaxyInk(problems[crew.solved[to]][2], isLight), (far ? 0.55 : 0.62 - dense * 0.26) * pose.sky);
+    const cid = cidOf(to);
+    const far = cidOf(from) !== cid;
+    ctx.lineWidth = far ? 1 : (near(cid) ? 1 : 0.7) - dense(cid) * 0.25;
+    ctx.strokeStyle = rgba(far ? gold : galaxyInk(cid, isLight), (far ? 0.5 : (near(cid) ? 0.68 : 0.42) - dense(cid) * 0.2) * K);
     ctx.setLineDash(far ? [3, 5] : []);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -3898,81 +3945,168 @@ function drawConstellation(ctx, crew, pose, isLight, gold, maxSafeX, h) {
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  const dot = 2.2 - dense * 0.9;
-  points.forEach((p, i) => {
-    if (!p) return;
-    ctx.fillStyle = rgba(problems[crew.solved[i]][1] === 2 ? (isLight ? [170, 80, 30] : [250, 170, 120]) : gold, 0.95 * pose.sky);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, i === 0 ? dot + 1.6 : dot, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  // A small constellation names each of its propositions.
-  if (crew.solved.length <= 6) {
-    ctx.font = '500 9.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
+
+  // 2. The propositions: a soft light round each, then its core.
+  const radius = cid => (near(cid) ? (zoomed ? 3.0 : 2.2) : 1.7) - dense(cid) * (zoomed ? 0.9 : 1.0);
+  if (!isLight) {
+    ctx.globalCompositeOperation = 'lighter';
     points.forEach((p, i) => {
       if (!p) return;
-      const row = problems[crew.solved[i]];
-      ctx.strokeStyle = rgba(galaxyInk(row[2], isLight), 0.85 * pose.sky);
-      ctx.lineWidth = 1;
+      const cid = cidOf(i);
+      ctx.fillStyle = rgba(problems[crew.solved[i]][1] === 2 ? amber : gold, (zoomed && near(cid) ? 0.20 : 0.10) * (1 - 0.62 * dense(cid)) * K);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-      ctx.stroke();
-      if (i === 0) return;
-      const title = String(row[3] || '');
-      const text = `${i + 1} · ${title.length > 34 ? title.slice(0, 33) + '…' : title}`;
-      const tw = ctx.measureText(text).width;
-      const toLeft = p.x + 12 + tw > maxSafeX - 8;
-      ctx.textAlign = toLeft ? 'right' : 'left';
-      ctx.globalAlpha = pose.sky;
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
-      ctx.strokeText(text, p.x + (toLeft ? -12 : 12), p.y);
-      ctx.fillStyle = rgba(gold, 0.92);
-      ctx.fillText(text, p.x + (toLeft ? -12 : 12), p.y);
-      ctx.globalAlpha = 1;
+      ctx.arc(p.x, p.y, radius(cid) * 2.8, 0, Math.PI * 2);
+      ctx.fill();
     });
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
+    ctx.globalCompositeOperation = 'source-over';
   }
-  // The first inscription is the root, tied back to the ship.
-  const root = points[0];
-  const ship = gl.project(pose.pos[0], pose.pos[1], pose.pos[2]);
-  if (root) {
-    if (ship && pose.alpha > 0.2) {
-      ctx.strokeStyle = rgba(gold, 0.5 * pose.alpha);
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 4]);
-      ctx.beginPath();
-      ctx.moveTo(ship.x, ship.y);
-      ctx.lineTo(root.x, root.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.strokeStyle = rgba(gold, 0.9 * pose.sky);
-    ctx.lineWidth = 1.2;
+  points.forEach((p, i) => {
+    if (!p) return;
+    const r = radius(cidOf(i));
+    ctx.fillStyle = rgba(problems[crew.solved[i]][1] === 2 ? amber : gold, 0.96 * K);
     ctx.beginPath();
-    ctx.arc(root.x, root.y, 9, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  if (root) {
-    const day = (crew.first_at || '').slice(0, 10);
-    const text = L(`1 · 首道署名 ${day}`, `1 · first inscribed ${day}`);
-    ctx.font = '600 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-    ctx.textBaseline = 'middle';
-    const toLeft = root.x + 16 + ctx.measureText(text).width > maxSafeX - 8;
-    ctx.textAlign = toLeft ? 'right' : 'left';
-    ctx.lineJoin = 'round';
-    ctx.globalAlpha = pose.sky;
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (K > 0.5) lean4human.lit.push({ x: p.x, y: p.y, r, index: crew.solved[i] });
+  });
+
+  // 3. A tag on every galaxy they lit, under the galaxy's own name.
+  const tags = [];
+  ctx.font = '600 9.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const g of holoCam.projectedGalaxies.values()) tags.push({ lx: g.lx - 74, ly: g.ly - 8, w: 148, h: 16 });
+  for (const [cid, n] of crew.galaxies) {
+    if (zoomed && cid === zoomCid) continue;
+    const g = holoCam.projectedGalaxies.get(cid);
+    if (!g) continue;
+    const text = L(`◈ @${crew.login} 点亮 ${n.toLocaleString()}`, `◈ @${crew.login} lit ${n.toLocaleString()}`);
+    const tw = ctx.measureText(text).width;
+    const x = g.lx, y = g.ly + 13;
+    if (x - tw / 2 < bounds.left || x + tw / 2 > bounds.right || y < bounds.top || y > bounds.bottom) continue;
+    ctx.globalAlpha = K;
     ctx.lineWidth = 2.8;
-    ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
-    ctx.strokeText(text, root.x + (toLeft ? -15 : 15), root.y);
-    ctx.fillStyle = rgba(gold, 0.98);
-    ctx.fillText(text, root.x + (toLeft ? -15 : 15), root.y);
+    ctx.strokeStyle = halo;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = rgba(gold, 0.96);
+    ctx.fillText(text, x, y);
     ctx.globalAlpha = 1;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
+    tags.push({ lx: x - tw / 2 - 3, ly: y - 8, w: tw + 6, h: 16 });
+  }
+
+  // 4. Names: the first inscription, then the latest in view. A small record names them all.
+  const few = crew.solved.length <= 6;
+  const short = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
+  const cands = [];
+  const name = (i, text, kind) => {
+    const p = points[i];
+    if (p && !cands.some(c => c.key === i)) cands.push({ key: i, x: p.x, y: p.y, text, kind });
+  };
+  const hover = lean4human.litHover != null ? crew.solved.indexOf(lean4human.litHover) : -1;
+  if (near(cidOf(0))) name(0, L(`1 · 首道署名 ${(crew.first_at || '').slice(0, 10)}`, `1 · first inscribed ${(crew.first_at || '').slice(0, 10)}`), 'root');
+  const latest = (few ? crew.solved.map((_, i) => i) : zoomed ? lit.get(zoomCid)?.orders || [] : []).slice(-(few ? 6 : 5)).reverse();
+  for (const i of latest) if (i !== hover) name(i, `${i + 1} · ${short(String(problems[crew.solved[i]][3] || ''), 34)}`, 'lit');
+  ctx.font = '500 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+  for (const c of cands) c.w = ctx.measureText(c.text).width + 4;
+  const blocked = [...tags, ...(zoomed ? galaxyDetail.labelRects || [] : [])];
+  const placed = planGalaxyLabels(cands, 7, bounds, blocked);
+  ctx.textAlign = 'left';
+  for (const c of placed) {
+    const ink = c.kind === 'root' ? gold : galaxyInk(cidOf(c.key), isLight);
+    ctx.globalAlpha = K;
+    ctx.strokeStyle = rgba(ink, 0.9);
+    ctx.lineWidth = c.kind === 'root' ? 1.3 : 1;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.kind === 'root' ? 8.5 : 6, 0, Math.PI * 2);
+    ctx.stroke();
+    const ax = c.lx < c.x ? c.lx + c.w : c.lx, ay = c.ly < c.y ? c.ly + c.h : c.ly;
+    ctx.strokeStyle = rgba(gold, 0.5);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(ax, ay);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = halo;
+    ctx.strokeText(c.text, c.lx + 2, c.ly + c.h / 2);
+    ctx.fillStyle = rgba(gold, c.kind === 'root' ? 0.98 : 0.92);
+    ctx.fillText(c.text, c.lx + 2, c.ly + c.h / 2);
+    ctx.globalAlpha = 1;
+  }
+
+  // 5. The proposition under the pointer, with its ledger record.
+  if (hover >= 0 && points[hover]) {
+    const p = points[hover];
+    ctx.strokeStyle = isLight ? 'rgba(20, 40, 44, 0.9)' : 'rgba(240, 255, 252, 0.95)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    const lines = frontierTargetLines(frontierApi().row(problems[lean4human.litHover], lean4human.litHover));
+    ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
+    const tw = Math.max(...lines.map(text => ctx.measureText(text).width)) + 18;
+    const x = p.x + 16 + tw > bounds.right ? p.x - 16 - tw : p.x + 16;
+    plate(ctx, lines, Math.max(bounds.left, x), Math.min(bounds.bottom - 40, Math.max(bounds.top, p.y - 19)), gold, isLight, K);
+  }
+  ctx.restore();
+}
+
+// The picked discoverer's proposition under the pointer.
+function litHitAt(lx, ly) {
+  let best = null, bestD = Infinity;
+  for (const p of lean4human.lit) {
+    const d = Math.hypot(lx - p.x, ly - p.y);
+    if (d < Math.max(8, p.r + 5) && d < bestD) { best = p; bestD = d; }
+  }
+  return best;
+}
+
+function litHint(index) {
+  const lines = frontierTargetLines(frontierApi().row(lean4human.data.problems[index], index));
+  return `${lines[0]} · ${lines[1]} · ${L('点击打开署名回执 ↗', 'Click for its inscription ↗')}`;
+}
+
+function openLitProblem(index) {
+  const id = lean4human.data.problems[index]?.[0];
+  if (id) window.open(frontierApi().problemUrl(curLang(), id), '_blank', 'noopener');
+}
+
+// Fly the view to one of the picked discoverer's galaxies, or back out to the panorama.
+function focusCrewGalaxy(cid) {
+  const cluster = truthNebula.clusters.find(c => c.id === cid);
+  if (!cluster || state.mode !== 'organization' || state.focused) return;
+  closeGalaxyNodeCard();
+  holoCam.galaxyZoomScale = 1.0;
+  truthGrowth.manualFocus = { cid, cluster, start: performance.now(), closing: false };
+  lean4human.zoomBy = true;
+  updateGalaxyBackBar();
+}
+
+function leaveCrewGalaxy() {
+  if (lean4human.zoomBy && truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) exitGalaxyMainView();
+  lean4human.zoomBy = false;
+}
+
+// Width of the stage taken by the card while it is docked beside a picked discoverer's galaxies.
+function crewDockWidth() {
+  const card = lean4human.picked != null ? $('#vessel-card') : null;
+  return card && !card.hidden && card.classList.contains('is-docked') ? card.offsetLeft + card.offsetWidth : 0;
+}
+
+// The galaxy chips in the card follow the galaxy in view, however the view got there.
+function syncCrewChips() {
+  // The card's galaxy colours belong to the look it was drawn in.
+  const skin = `${document.documentElement.dataset.theme}:${document.documentElement.dataset.look}`;
+  if (lean4human.cardSkin !== skin) {
+    const first = lean4human.cardSkin === undefined;
+    lean4human.cardSkin = skin;
+    if (!first && lean4human.picked != null) refreshVesselCard();
+  }
+  const manual = truthGrowth.manualFocus && !truthGrowth.manualFocus.closing ? truthGrowth.manualFocus.cid : null;
+  if (lean4human.chipCid === manual) return;
+  lean4human.chipCid = manual;
+  for (const chip of document.querySelectorAll('#vessel-card .vc-chip[data-cid]')) {
+    chip.setAttribute('aria-pressed', String(chip.dataset.cid === String(manual ?? 'all')));
   }
 }
 
@@ -3986,8 +4120,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
   const screen = { ship: null, star: null, tower: null };
   lean4human.screen = screen;
   ctx.save();
-  const picked = lean4human.picked != null ? lean4human.crew.find(c => c.id === lean4human.picked) : null;
-  if (picked && pose.sky > 0.2) drawConstellation(ctx, picked, pose, isLight, gold, maxSafeX, h);
+  const picked = pickedCrew();
 
   const ship = gl.project(pose.pos[0], pose.pos[1], pose.pos[2]);
   const reach = pose.nose * pose.scale;
@@ -4091,7 +4224,8 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.arc(ship.x, ship.y, 14 + since * ship.s * pose.scale * 1.4, 0, Math.PI * 2);
       ctx.stroke();
     }
-    const stern = gl.project(pose.pos[0] - pose.dir[0] * pose.scale * 1.15, pose.pos[1] - pose.dir[1] * pose.scale * 1.15, pose.pos[2] - pose.dir[2] * pose.scale * 1.15) || ship;
+    const aft = pose.scale * pose.stern;
+    const stern = gl.project(pose.pos[0] - pose.dir[0] * aft, pose.pos[1] - pose.dir[1] * aft, pose.pos[2] - pose.dir[2] * aft) || ship;
     const away = Math.hypot(stern.x - ship.x, stern.y - ship.y) || 1;
     const capX = Math.max(96, Math.min(maxSafeX - 96, stern.x + ((stern.x - ship.x) / away) * 34));
     const capY = Math.max(140, stern.y + ((stern.y - ship.y) / away) * 26);
@@ -4235,8 +4369,10 @@ function closeVesselCard() {
   const card = $('#vessel-card');
   if (card) card.hidden = true;
   lean4human.picked = null;
+  lean4human.litHover = null;
   lean4human.cardHit = null;
   lean4human.hero++;
+  leaveCrewGalaxy();
 }
 
 // Redraw an open card, in the current language and with the current pick.
@@ -4246,6 +4382,10 @@ function refreshVesselCard() {
 
 function pickCrew(id) {
   lean4human.picked = lean4human.picked === id ? null : id;
+  lean4human.litHover = null;
+  const crew = pickedCrew();
+  if (crew?.galaxies.length) focusCrewGalaxy(crew.galaxies[0][0]);
+  else leaveCrewGalaxy();
   refreshVesselCard();
   sciFiAudio.playNodeChord(4, 2, 2);
 }
@@ -4304,11 +4444,25 @@ function openVesselCard(hit, quiet = false) {
     const each = num(form.unitSize);
     const chips = element('div', '', 'vc-chips');
     const isLight = document.documentElement.dataset.theme === 'light';
-    for (const [cid, n] of picked.galaxies) {
-      const chip = element('span', `${galaxyLabel(cid)} ${num(n)}`, 'vc-chip');
-      chip.style.setProperty('--hue', `rgb(${galaxyInk(cid, isLight).join(',')})`);
+    const inView = truthGrowth.manualFocus && !truthGrowth.manualFocus.closing ? truthGrowth.manualFocus.cid : null;
+    const chipFor = (key, text, hue, go) => {
+      const chip = element('button', text, 'vc-chip');
+      chip.type = 'button';
+      chip.dataset.cid = String(key);
+      chip.setAttribute('aria-pressed', String(key === (inView ?? 'all')));
+      chip.style.setProperty('--hue', hue);
+      chip.addEventListener('click', go);
       chips.append(chip);
+    };
+    for (const [cid, n] of picked.galaxies) {
+      chipFor(cid, `${galaxyLabel(cid)} ${num(n)}`, `rgb(${galaxyInk(cid, isLight).join(',')})`, () => focusCrewGalaxy(cid));
     }
+    if (picked.galaxies.length > 1) {
+      chipFor('all', L('全景', 'All'), isLight ? 'rgb(138, 90, 12)' : 'rgb(255, 217, 138)', () => {
+        if (truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) exitGalaxyMainView();
+      });
+    }
+    lean4human.chipCid = inView;
     const asked = [picked.oldest ? L(`所答问题最早提出于 ${picked.oldest} 年`, `Oldest question answered dates from ${picked.oldest}`) : '',
       picked.proposers.length ? L(`提出者 ${picked.proposers.join('、')}`, `posed by ${picked.proposers.join(', ')}`) : ''].filter(Boolean).join(' · ');
     box.append(
@@ -4321,15 +4475,16 @@ function openVesselCard(hit, quiet = false) {
       ), 'gnc-meta'),
       element('p', L(`已证 ${num(picked.proved)} · 否证 ${num(picked.disproved)} · 跨 ${picked.galaxies.length} 个星系`,
         `${num(picked.proved)} proved · ${num(picked.disproved)} disproved · across ${picked.galaxies.length} galax${picked.galaxies.length > 1 ? 'ies' : 'y'}`), 'gnc-meta'),
+      element('span', L('点亮的星系 · 点星系名放大', 'GALAXIES LIT · PICK ONE TO ENLARGE'), 'vc-label'),
       chips
     );
     if (asked) box.append(element('p', asked, 'gnc-meta'));
     box.append(element('p', L(
-      '星空里已展开这位署名者的形式化星系:每道首解接到此前署名的最近一道,连成一棵树。',
-      'Their formal galaxy is now drawn in the sky: each first solution tied to the nearest one inscribed before it, as one tree.'
+      '视图已放大到其点亮最多的星系。金点已证,橙点否证;连线把每道首解接到此前署名的最近一道,表示署名先后与位置邻近(账本没有题目间的依赖记录)。悬停看命题,点击打开署名回执。',
+      'The view is on the galaxy they lit most. Gold is proved, amber disproved. A line ties each first solution to the nearest one inscribed before it: order and proximity, as the ledger holds no dependencies between propositions. Hover a star for its proposition, click for its inscription.'
     ), 'gnc-meta'));
     const actions = element('div', '', 'gnc-actions');
-    const fold = element('button', L('收起形式化星系', 'Fold the formal galaxy'), 'gnc-trace-btn');
+    const fold = element('button', L('收起 · 返回全景', 'Fold · back to the panorama'), 'gnc-trace-btn');
     fold.type = 'button';
     fold.addEventListener('click', () => pickCrew(picked.id));
     actions.append(external(L('永久署名档案 ↗', 'Permanent profile ↗'), api.contributorUrl(lang, picked.id), 'gnc-link'), fold);
@@ -4346,7 +4501,7 @@ function openVesselCard(hit, quiet = false) {
   }
 
   const roster = element('div', '', 'vc-crew');
-  roster.append(element('span', L('在舰 · 点名字展开其形式化星系', 'ABOARD · PICK A NAME TO DRAW THEIR FORMAL GALAXY'), 'vc-label'));
+  roster.append(element('span', L('在舰 · 点名字放大其点亮的星系', 'ABOARD · PICK A NAME TO ENLARGE THE GALAXIES THEY LIT'), 'vc-label'));
   for (const c of lean4human.crew.slice(0, CREW_SHOWN)) {
     const rowEl = element('button', '', `vc-crew-row${picked?.id === c.id ? ' is-picked' : ''}`);
     rowEl.type = 'button';
@@ -4373,14 +4528,15 @@ function openVesselCard(hit, quiet = false) {
   const scroll = card.scrollTop;
   card.replaceChildren(...parts);
   card.hidden = false;
+  card.classList.toggle('is-docked', Boolean(picked));
 
   const stage = $('#hive-board').getBoundingClientRect();
   const cw = card.offsetWidth, ch = card.offsetHeight;
   const maxLeft = stage.width - (stage.width >= 1120 ? 310 : 12) - cw;
   if (picked) {
-    // Docked to the left, clear of the sky the constellation is drawn in.
+    // Docked to the left under the way back to the panorama, clear of the galaxies in view.
     card.style.left = `${Math.min(22, maxLeft)}px`;
-    card.style.top = '134px';
+    card.style.top = '172px';
     // Bring the picked name to the top, with its form and record below it.
     const row = card.querySelector('.vc-crew-row.is-picked');
     card.scrollTop = row ? Math.max(0, row.offsetTop - 10) : scroll;
@@ -4800,7 +4956,7 @@ function gatherSlots(angles) {
   return best.slots;
 }
 
-function galaxyGatherPlan(focusCid, clusters, links, frames, basis, aspect) {
+function galaxyGatherPlan(focusCid, clusters, links, frames, basis, aspect, gathered = null) {
   const focus = frames.get(focusCid);
   if (!focus) return null;
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -4808,7 +4964,7 @@ function galaxyGatherPlan(focusCid, clusters, links, frames, basis, aspect) {
   const ellX = stretch, ellY = 1 / stretch;
   let extentX = focus.radius, extentY = focus.radius;
   const neighbors = [];
-  const chosen = galaxyGatherNeighbors(focusCid, clusters, links, frames);
+  const chosen = gathered ? gathered.filter(n => n.cid !== focusCid && frames.has(n.cid)) : galaxyGatherNeighbors(focusCid, clusters, links, frames);
   const slots = gatherSlots(chosen.map(n => {
     const d = frames.get(n.cid).center.map((v, i) => v - focus.center[i]);
     return Math.atan2(dot(d, basis.up), dot(d, basis.right));
@@ -4842,15 +4998,18 @@ function galaxyGatherTargets(plan, clusters) {
 
 function galaxyGatherPlanFor(cid, frame, fovY, aspect) {
   if (!holoCam.gatherPlans) holoCam.gatherPlans = new Map();
-  const key = `${cid}:${aspect >= 1 ? 'w' : 't'}`;
+  // While a discoverer is picked, the galaxies gathered round the opened one are the others they lit.
+  const crew = pickedCrew();
+  const key = `${cid}:${aspect >= 1 ? 'w' : 't'}:${crew ? crew.id : ''}`;
   if (holoCam.gatherPlans.has(key)) return holoCam.gatherPlans.get(key);
+  const lit = crew ? crew.galaxies.slice(0, 7).map(([g, n]) => ({ cid: g, strength: n, linked: false })) : null;
   const frames = new Map();
   for (const c of truthNebula.clusters) {
     const f = galaxyWorldFrame(c.id);
     if (f) frames.set(c.id, f);
   }
   const pose = galaxyCameraPose(frame.center, frame.radius, fovY);
-  const plan = galaxyGatherPlan(cid, truthNebula.clusters, truthNebula.clusterLinks, frames, galaxyViewBasis(pose.yaw, pose.pitch), aspect);
+  const plan = galaxyGatherPlan(cid, truthNebula.clusters, truthNebula.clusterLinks, frames, galaxyViewBasis(pose.yaw, pose.pitch), aspect, lit);
   holoCam.gatherPlans.set(key, plan);
   return plan;
 }
@@ -5445,14 +5604,16 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
     const [x, y] = project(g.x / 1000, g.y / 1000, g.z / 1000, g.cid);
     if (onStage(x, y)) freshByModule.set(g.module, { kind: 'new', cid: g.cid, module: g.module, at: g.at, commit: g.commit, preview: g.preview, born: g.born, reveal: growthEase((now - g.born - GROWTH_EDGE_MS) / 360), x, y, nx: g.x / 1000, ny: g.y / 1000, nz: g.z / 1000 });
   }
-  const fresh = [...freshByModule.values()].sort((a, b) => (timestamp(b.at) || 0) - (timestamp(a.at) || 0));
+  // While a discoverer is picked the layer keeps to the galaxy's hubs; their propositions are drawn over it.
+  const crew = pickedCrew();
+  const fresh = crew ? [] : [...freshByModule.values()].sort((a, b) => (timestamp(b.at) || 0) - (timestamp(a.at) || 0));
   picks.push(...fresh);
   galaxyDetail.picks = alpha > 0.5 ? picks : [];
 
   const details = galaxyDetail.data;
   const col = palette[cid % palette.length];
   const gold = isLight ? [160, 104, 16] : [255, 214, 128];
-  const hubs = details ? picks.filter(p => p.kind === 'star' && p.cid === cid).sort((a, b) => b.weight - a.weight).slice(0, 6) : [];
+  const hubs = details ? picks.filter(p => p.kind === 'star' && p.cid === cid).sort((a, b) => b.weight - a.weight).slice(0, crew ? 4 : 6) : [];
   const sel = galaxyDetail.selectedNode;
   const conn = sel?.kind === 'star' ? nodeConnections(sel.idx, details) : { prereqs: [], dependents: [], other: [] };
   const linked = [...conn.prereqs, ...conn.dependents, ...conn.other];
@@ -5470,7 +5631,7 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
   ctx.globalAlpha = alpha;
   // Dependency bundles between the opened galaxy and the galaxies gathered around it.
   const focusCl = truthNebula.clusters.find(c => c.id === cid);
-  if (plan && focusCl) {
+  if (plan && focusCl && !crew) {
     const [fx, fy] = project(focusCl.center[0] / 1000, focusCl.center[1] / 1000, focusCl.center[2] / 1000, cid);
     ctx.font = '600 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
@@ -5627,7 +5788,10 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
 
   ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
   for (const c of cands) c.w = ctx.measureText(c.text).width + 4;
-  const placed = planGalaxyLabels(cands, selPick ? 13 : 11, galaxyDetail.bounds, cardRect ? [cardRect] : []);
+  // A short record's propositions are all named, so hub names keep clear of them.
+  const guard = crew && lean4human.lit.length <= 12 ? lean4human.lit.map(p => ({ lx: p.x - 14, ly: p.y - 22, w: 270, h: 44 })) : [];
+  const placed = planGalaxyLabels(cands, selPick ? 13 : 11, galaxyDetail.bounds, [...(cardRect ? [cardRect] : []), ...guard]);
+  galaxyDetail.labelRects = placed.map(r => ({ lx: r.lx, ly: r.ly, w: r.w, h: r.h }));
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -5652,7 +5816,13 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
   ctx.textAlign = 'center';
   ctx.font = '600 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
   const freshHere = fresh.filter(p => p.cid === cid).length;
-  const legend = selPick
+  const mine = crew && !selPick ? crewLit(crew).get(cid) : null;
+  const legend = crew && !selPick
+    ? (mine
+        ? L(`◈ @${crew.login} 在本星系点亮 ${mine.orders.length.toLocaleString()} 道 · 已证 ${mine.proved.toLocaleString()} · 否证 ${mine.disproved.toLocaleString()} · 悬停看命题 · 点击打开署名回执`,
+            `◈ @${crew.login} lit ${mine.orders.length.toLocaleString()} here · ${mine.proved.toLocaleString()} proved · ${mine.disproved.toLocaleString()} disproved · Hover a star · Click for its inscription`)
+        : L(`◈ @${crew.login} 尚未在本星系署名`, `◈ @${crew.login} has no inscription in this galaxy yet`))
+    : selPick
     ? (() => {
       const row = details?.stars?.[sel.idx];
       const counts = sel.kind === 'star' && Number.isInteger(row?.[6])
@@ -5672,7 +5842,7 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
   ctx.lineWidth = 3.2;
   ctx.strokeStyle = halo;
   ctx.strokeText(legend, w * 0.5, 98);
-  ctx.fillStyle = rgba(freshHere && !selPick ? gold : col, 0.92);
+  ctx.fillStyle = rgba((freshHere || crew) && !selPick ? gold : col, 0.92);
   ctx.fillText(legend, w * 0.5, 98);
   ctx.restore();
 }
@@ -8481,7 +8651,9 @@ function drawHolo3DFrame(dt = 0.016) {
 
   // Smooth damped 3D camera choreography (3-Strata Layer Transitions + Igloo fly-in + Active Theory parallax!)
   const damp = 1 - Math.exp(-Math.max(0.008, stepDt) * 5.4);
-  const targetShiftX = rightGutter > 0 ? (rightGutter / Math.max(1, w)) : 0.0;
+  // The view centres on the stage left free by the right-hand panels and a docked discoverer card.
+  const leftDock = crewDockWidth();
+  const targetShiftX = (rightGutter - leftDock) / Math.max(1, w);
   holoCam.ndcShiftX += (targetShiftX - holoCam.ndcShiftX) * damp;
 
   const galaxyCam = useGL && truthNebula.loaded ? galaxyCameraFocus() : null;
@@ -8490,7 +8662,7 @@ function drawHolo3DFrame(dt = 0.016) {
   syncGalaxyMainView(galaxyFrame);
   const fly = 1 - Math.exp(-Math.max(0.008, stepDt) * 3.4);
   const fovY = holoCam.gl?.fovY || (40 * Math.PI / 180);
-  const stageAspect = Math.max(0.4, (w - rightGutter) / Math.max(1, h));
+  const stageAspect = Math.max(0.4, (w - rightGutter - leftDock) / Math.max(1, h));
   const gatherPlan = galaxyFrame ? galaxyGatherPlanFor(galaxyCam.cid, galaxyFrame, fovY, stageAspect) : null;
   const nowMs = performance.now();
   const eligible = growthInsetAllowed({ mode: state.mode, layer: state.layer,
@@ -8912,6 +9084,7 @@ function drawHolo3DFrame(dt = 0.016) {
   }
 
   // 1C-2. LEAN4HUMAN FRONTIER VESSEL: lamp light, the proposition under it, crew signatures and name plate
+  if (useGL) drawCrewSky(ctx, w, h, isLight, isBlueprint, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
   if (useGL && holoCam.vesselPose) {
     drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, holoCam.vesselPose, holoCam.vesselCraft, rightGutter > 0 ? w - rightGutter - 18 : w - 24, nowMs);
   }
@@ -10538,6 +10711,20 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         }
       }
     }
+    if (!state.focused && e.target === $('#holo-3d') && lean4human.picked != null) {
+      const rect = boardEl.getBoundingClientRect();
+      const lit = litHitAt(e.clientX - rect.left, e.clientY - rect.top);
+      lean4human.litHover = lit ? lit.index : null;
+      if (lit) {
+        galaxyDetail.hoverKey = null;
+        holoCam.hoveredGalaxy = null;
+        holoCam.hoveredLantern = null;
+        boardEl.style.cursor = 'pointer';
+        const hint = $('#hive-hover-hint');
+        if (hint) hint.textContent = litHint(lit.index);
+        return;
+      }
+    }
     if (!state.focused && e.target === $('#holo-3d') && galaxyDetail.picks.length) {
       const rect = boardEl.getBoundingClientRect();
       const node = pickGalaxyNode(galaxyDetail.picks, e.clientX - rect.left, e.clientY - rect.top);
@@ -10614,6 +10801,14 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
     const moved = holoCam.dragMoved;
     holoCam.dragging = false;
     boardEl.classList.remove('is-dragging');
+    if (!moved && !state.focused && e.target === $('#holo-3d') && lean4human.picked != null) {
+      const rect = boardEl.getBoundingClientRect();
+      const lit = litHitAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (lit) {
+        openLitProblem(lit.index);
+        return;
+      }
+    }
     if (!moved && !state.focused && e.target === $('#holo-3d') && galaxyDetail.picks.length) {
       const rect = boardEl.getBoundingClientRect();
       const node = pickGalaxyNode(galaxyDetail.picks, e.clientX - rect.left, e.clientY - rect.top);
@@ -10640,7 +10835,8 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         openVesselCard(vHit);
         return;
       }
-      if (!$('#vessel-card')?.hidden) {
+      // An open card closes on a click in the sky; with a discoverer picked it stays for their galaxies.
+      if (!$('#vessel-card')?.hidden && lean4human.picked == null) {
         closeVesselCard();
         return;
       }
