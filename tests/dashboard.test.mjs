@@ -60,6 +60,38 @@ async function boot(options={}){
   return {dom,win,doc:win.document,responses,tick:async ms=>{intervals.get(ms)?.();await settle();}};
 }
 
+test('rolling history counts public events once and expires old records',async()=>{
+  const feed=live();
+  const checked=activity('checked','verification','automation',{status:'succeeded'});
+  feed.organization.recent=[checked,checked,activity('old','research','task',{at:new Date(Date.now()-3610000).toISOString()})];
+  const {win,doc,dom}=await boot({live:feed});try{
+    const history=doc.querySelector('#dispatch-history');
+    assert.equal(history.querySelectorAll('i').length,30);
+    win.pushSciFiLogLine({text:'cycle',deptId:'verification',tag:'VERIFY'});
+    win.updateDispatchHistory();
+    assert.equal(history.textContent,'60m · 1');
+    assert.match(history.title,/1 条验证成功/);
+    win.updateDispatchHistory(Date.now()+3610000);
+    assert.equal(history.textContent,'60m · 0');
+  }finally{dom.window.close();}
+});
+
+test('camera tour follows observed references and falls back to independent stops',async()=>{
+  for(const kind of ['reference','unknown']){
+    const feed=live();
+    feed.organization.handoffs=[{kind,from:'research',to:'review'}];
+    const {dom,win}=await boot({live:feed});try{
+      const shots=win.cruisePlan(0);
+      assert.equal(shots[0].stationAlpha,1);
+      assert.equal(shots.some(s=>s.relay),kind==='reference');
+      if(kind==='reference') {
+        assert.equal(shots[1].department,'research');
+        assert.equal(shots[2].department,'review');
+      }
+    }finally{dom.window.close();}
+  }
+});
+
 test('the hive separates session responsibilities from real running engines and preserves public account identity',async()=>{
   const {dom,doc}=await boot();try{
     assert.equal(doc.querySelectorAll('.hive-cell').length,8);
@@ -584,7 +616,7 @@ test('spatial layers, tactile sonar sweep, and authentic automation-only realm l
   const {dom,win}=await boot();try{
     const doc=win.document;
     const room=doc.querySelector('#research-room');
-    assert.equal(room.dataset.layer,'mix','starts in the 3-strata mix panorama');
+    assert.equal(room.dataset.layer,'station','starts in the station panorama');
     doc.querySelector('[data-layer="galaxy"]').click();
     assert.equal(room.dataset.layer,'galaxy','switches cleanly to galaxy observatory layer');
     assert.equal(doc.querySelector('[data-layer="galaxy"]').getAttribute('aria-pressed'),'true');
@@ -611,7 +643,7 @@ test('spatial layers, tactile sonar sweep, and authentic automation-only realm l
   }finally{dom.window.close();}
 });
 
-test('conjecture resolution and refutation ledger stores verdicts and merges live settled proofs',async()=>{
+test('archive separates sourced verdicts from merged work and closed issues',async()=>{
   const ledger=JSON.parse(await readFile(new URL('../site/data/conjectures.json',import.meta.url),'utf8'));
   assert.equal(ledger.schema,'trureturing.conjectures.v1');
   assert.ok(ledger.entries.some(e=>e.verdict==='proved'),'ledger stores proved theorems');
@@ -620,11 +652,27 @@ test('conjecture resolution and refutation ledger stores verdicts and merges liv
   const feed=live();
   const mergedProof=activity('settled-pr','research','contribution',{status:'merged',label:'Prove a brand-new sharp spectral bound',url:`https://github.com/${repository}/pull/99999`});
   feed.organization.departments.find(d=>d.id==='research').activities.push(mergedProof);
-  feed.organization.recent.push(mergedProof);
+  const closed=activity('closed-witness','research','task',{status:'closed',label:'Counterexample witness',url:`https://github.com/${repository}/issues/99998`});
+  feed.organization.recent.push(mergedProof,closed);
 
   const {dom,doc}=await boot({live:feed,conjectures:ledger});try{
     const totalCards=doc.querySelectorAll('#conjecture-cards .conjecture-card').length;
-    assert.equal(totalCards,ledger.entries.length+1,'merges permanent ledger with newly observed live Lean proof');
+    assert.equal(totalCards,ledger.entries.length+2,'includes unconfirmed research activity');
+    doc.querySelector('[data-verdict-filter="pending"]').click();
+    assert.equal(doc.querySelectorAll('#conjecture-cards .is-pending.conjecture-card').length,2);
+    assert.doesNotMatch(doc.querySelector('#conjecture-cards').textContent,/已证明|已反驳/);
+    assert.equal(doc.querySelector('#scifi-log-wall .brief-tabs'),null);
+    assert.equal(doc.querySelector('[data-log-mode="cycle"]').getAttribute('aria-pressed'),'true');
+    doc.querySelector('#department-panel [data-brief="results"]').click();
+    assert.ok(doc.querySelector('#research-brief h2').textContent);
+    assert.doesNotMatch(doc.querySelector('#research-brief').textContent,/brand-new|Counterexample witness/);
+    doc.querySelector('[data-brief="research"]').click();
+    assert.match(doc.querySelector('#research-brief').textContent,/brand-new/);
+    const query=doc.querySelector('#find-query');
+    query.value='brand-new';
+    query.dispatchEvent(new dom.window.Event('input'));
+    assert.equal(doc.querySelector('#find-results a').href,mergedProof.url);
+    assert.match(doc.querySelector('#find-results').textContent,/待核验/);
     assert.equal(doc.querySelector('#conjectures-tab-count').textContent,String(totalCards));
     doc.querySelector('[data-verdict-filter="refuted"]').click();
     const refutedCards=[...doc.querySelectorAll('#conjecture-cards .conjecture-card')];
@@ -633,6 +681,7 @@ test('conjecture resolution and refutation ledger stores verdicts and merges liv
     doc.querySelector('[data-verdict-filter="proved"]').click();
     const provedCards=[...doc.querySelectorAll('#conjecture-cards .conjecture-card')];
     assert.ok(provedCards.length>0,'filters proved verdicts');
+    assert.equal(provedCards.length,ledger.entries.filter(e=>e.verdict==='proved').length);
     assert.ok(provedCards.every(c=>!c.classList.contains('is-refuted')));
   }finally{dom.window.close();}
 });
@@ -647,7 +696,7 @@ test('five-tier real-automation LEVEL UP planner maps settled conjectures to gal
     const rocketRefute=win.xpPlanFor({kind:'task',status:'closed',department:'research',label:'Counterexample disproving Robin prime conjecture variant'});
     assert.equal(rocketRefute.tier,3);
     assert.equal(rocketRefute.fx,'rocket');
-    assert.equal(rocketRefute.label,'猜想反驳');
+    assert.equal(rocketRefute.label,'研究课题已关闭');
     assert.equal(rocketRefute.galaxyCid,2,'maps number theory refutation rocket into Arith galaxy (cid 2)');
 
     const paperPlan=win.xpPlanFor({kind:'contribution',status:'merged',department:'publication',label:'Publish Mathesis preprint'});
@@ -1109,13 +1158,17 @@ test('bilingual (zh/en only, complete English coverage), three distinct visual t
     doc.querySelector('[data-look="holo"]').click();
     assert.equal(doc.documentElement.dataset.look,undefined);
 
-    // 3. Layer switching sets data-layer across galaxy / station / mix
+    // 3. Layer switching sets data-layer across galaxy / station / ship
     doc.querySelector('[data-layer="galaxy"]').click();
     assert.equal(doc.querySelector('#research-room').dataset.layer,'galaxy');
     doc.querySelector('[data-layer="station"]').click();
     assert.equal(doc.querySelector('#research-room').dataset.layer,'station');
-    doc.querySelector('[data-layer="mix"]').click();
-    assert.equal(doc.querySelector('#research-room').dataset.layer,'mix');
+    doc.querySelector('[data-layer="ship"]').click();
+    assert.equal(doc.querySelector('#research-room').dataset.layer,'ship');
+    assert.equal(doc.querySelector('#survey').hidden,false);
+    assert.equal(win.localStorage.getItem('trureturing-live.layer'),'ship');
+    doc.querySelector('[data-layer="station"]').click();
+    assert.equal(doc.querySelector('#survey').hidden,true);
   }finally{dom.window.close();}
 });
 

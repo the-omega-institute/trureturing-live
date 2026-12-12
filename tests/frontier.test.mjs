@@ -12,6 +12,41 @@ const api=sandbox.Lean4HumanFrontier;
 const plain=value=>JSON.parse(JSON.stringify(value));
 const person=(works,extra={})=>api.form({id:works,works,disproved:0,galaxies:[[0,works]],...extra});
 
+test('ship scan expands in space and only reveals published local edges between atlas nodes',()=>{
+  const nodes=[1,2,3,4,7].flatMap(x=>[x*1000,0,0,0,0]);
+  const scan=api.surveySweep({nodes,edges:[2,1,0,1,0,3,3,4]},[0,0,0],4,(...p)=>p);
+  assert.deepEqual(plain(scan.nodes.map(n=>[n.id,n.degree])),[[0,1],[1,2],[2,1]]);
+  assert.deepEqual(plain(scan.edges.map(e=>[e.a.id,e.b.id,e.distance])),[[0,1,2],[2,1,3]]);
+});
+
+test('ship research pairs keep the field and use the current ledger verdict and star index',()=>{
+  const route=api.surveyRoute(ledger);
+  assert.ok(route.length && route.length%2===0);
+  for(let i=0;i<route.length;i+=2){
+    const [a,b]=route.slice(i,i+2);
+    assert.equal(a.part,1);
+    assert.equal(b.part,2);
+    assert.equal(a.theme,b.theme);
+    assert.ok(a.stop.every(Boolean) && b.stop.every(Boolean));
+    assert.notEqual(a.stop[0],b.stop[0]);
+    assert.equal(a.cid,b.cid);
+    assert.ok(a.status && a.at);
+    for(const p of [a,b]){
+      assert.equal(p.id,ledger.problems[p.index][0]);
+      assert.equal(p.status,ledger.problems[p.index][1]);
+      assert.equal(p.who,ledger.problems[p.index][4]);
+    }
+  }
+  const changed=plain(ledger);
+  changed.problems[route[1].index][1]=2;
+  changed.problems.reverse();
+  const reordered=api.surveyRoute(changed);
+  assert.equal(reordered[1].status,2);
+  assert.deepEqual(plain(reordered.map(p=>p.id)),plain(route.map(p=>p.id)));
+  for(const p of reordered) assert.equal(changed.problems[p.index][0],p.id);
+  assert.deepEqual(plain(api.surveyRoute({problems:[]})),[]);
+});
+
 test('each order of magnitude of first solutions has its own family of forms',()=>{
   assert.deepEqual([1,9,10,99,100,999,1000,25000].map(n=>person(n).kind),
     ['mobius','mobius','plane','plane','klein','klein','hopf','hopf']);

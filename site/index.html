@@ -11,12 +11,13 @@
   <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
   <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="stylesheet" href="assets/app.css?v=hive-v64">
-  <script defer src="assets/i18n.js?v=locales-v2"></script>
+  <link rel="stylesheet" href="assets/app.css?v=orbit11">
+  <script defer src="assets/i18n.js?v=leanflight2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
-  <script defer src="assets/frontier.js?v=8"></script>
-  <script defer src="assets/gl-engine.js?v=frontier8"></script>
-  <script type="module" src="assets/app.mjs?v=proof-uses1"></script>
+  <script defer src="assets/frontier.js?v=route9"></script>
+  <script defer src="assets/three-curves.js"></script>
+  <script defer src="assets/gl-engine.js?v=shipdag1"></script>
+  <script type="module" src="assets/app.mjs?v=orbit12"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
@@ -41,34 +42,54 @@
       <div class="fui-top-right">
         <div class="layer-switcher" role="group" aria-label="Spatial layers" data-i18n-aria="layers_label">
           <button type="button" data-layer="galaxy" aria-pressed="false" data-i18n="layer_galaxy" data-i18n-title="layer_galaxy_title" title="Grand 3D Truth DAG Starfield Cosmos">Cosmos</button>
-          <button type="button" data-layer="station" aria-pressed="false" data-i18n="layer_station" data-i18n-title="layer_station_title" title="Focus on 24/7 Orbital Station &amp; Active Research Loop">Station</button>
-          <button type="button" data-layer="mix" aria-pressed="true" data-i18n="layer_mix" data-i18n-title="layer_mix_title" title="3-Strata Panorama: Mirror Floor · Orbital Station · Truth Cosmos">Hybrid</button>
+          <button type="button" data-layer="station" aria-pressed="true" data-i18n="layer_station" data-i18n-title="layer_station_title" title="Orbital station">Station</button>
+          <button type="button" data-layer="ship" aria-pressed="false" data-i18n="layer_ship" data-i18n-title="layer_ship_title" title="Follow the Lean4Human mothership">Ship</button>
         </div>
-        <div class="style-switcher" role="group" aria-label="Rendering style" data-i18n-aria="looks_label">
-          <button type="button" data-look="holo" aria-pressed="true" data-i18n-title="look_holo_title" title="Deep-Space Observatory (Default)"><i class="swatch-holo"></i><span data-i18n="look_holo">Holo</span></button>
-          <button type="button" data-look="matrix" aria-pressed="false" data-i18n-title="look_matrix_title" title="The Matrix Cyber-Phosphor Style"><i class="swatch-matrix"></i><span data-i18n="look_matrix">Matrix</span></button>
-          <button type="button" data-look="light" aria-pressed="false" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight"><i class="swatch-maquette"></i><span data-i18n="look_light">Light</span></button>
-        </div>
+        <button class="nav-tool" id="find-open" data-i18n-title="find_records" title="Search" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          <span data-i18n="find_records">Search</span>
+        </button>
         <div class="lang-switcher" id="lang-switcher" role="group" aria-label="Language" data-i18n-aria="language_label">
           <button type="button" data-lang-btn="en" aria-pressed="true" title="English" lang="en">EN</button>
           <button type="button" data-lang-btn="zh" aria-pressed="false" title="简体中文" lang="zh-CN">中</button>
         </div>
-        <div class="mode-switch" role="group" aria-label="Live views" data-i18n-aria="views_label">
-          <button type="button" data-mode="organization" aria-pressed="true" data-i18n="mode_org">3D Grid</button>
-          <button type="button" data-mode="journey" aria-pressed="false" data-i18n="mode_journey">Relay</button>
-        </div>
-        <button class="follow-button" id="follow-live" type="button" aria-pressed="true"><i></i><span data-i18n="follow_live">Follow</span></button>
-        <button class="hud-icon-btn" id="hud-zen-toggle" type="button" aria-pressed="false" data-i18n="hud_zen" data-i18n-title="hud_zen_title" title="Hide right console for full-bleed 3D space">Zen</button>
-        <button class="hud-icon-btn" id="motion-toggle" type="button" aria-pressed="false" data-i18n="motion_quiet" data-i18n-title="motion_quiet_title" title="Pause orbital motion / calm mode">Calm</button>
-        <button class="hud-icon-btn fullscreen-button" id="expand-room" type="button" aria-pressed="false" aria-label="Enter fullscreen" data-i18n-title="fullscreen_title" title="Toggle fullscreen" data-i18n-aria="fullscreen_label">
-          <svg class="fs-enter" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
-          <svg class="fs-exit" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
-          <span data-i18n="fullscreen_enter">Full</span>
-        </button>
-        <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch Holo / Light" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight" data-i18n-aria="theme_label">☀</button>
+        <details id="display-options">
+          <summary class="nav-tool" data-i18n-title="display_options" title="Display">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></svg>
+            <span data-i18n="display_options">Display</span>
+          </summary>
+          <div class="display-menu">
+            <div class="style-switcher" role="group" aria-label="Rendering style" data-i18n-aria="looks_label">
+              <button type="button" data-look="holo" aria-pressed="true" data-i18n-title="look_holo_title" title="Deep-Space Observatory (Default)"><i class="swatch-holo"></i><span data-i18n="look_holo">Holo</span></button>
+              <button type="button" data-look="matrix" aria-pressed="false" data-i18n-title="look_matrix_title" title="The Matrix Cyber-Phosphor Style"><i class="swatch-matrix"></i><span data-i18n="look_matrix">Matrix</span></button>
+              <button type="button" data-look="light" aria-pressed="false" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight"><i class="swatch-maquette"></i><span data-i18n="look_light">Light</span></button>
+            </div>
+            <div class="mode-switch" role="group" aria-label="Live views" data-i18n-aria="views_label">
+              <button type="button" data-mode="organization" aria-pressed="true" data-i18n="mode_org">3D Grid</button>
+              <button type="button" data-mode="journey" aria-pressed="false" data-i18n="mode_journey">Relay</button>
+            </div>
+            <button class="follow-button" id="follow-live" type="button" aria-pressed="true"><i></i><span data-i18n="follow_live">Follow</span></button>
+            <button class="hud-icon-btn" id="hud-zen-toggle" type="button" aria-pressed="false" data-i18n="hud_zen" data-i18n-title="hud_zen_title" title="Hide right console for full-bleed 3D space">Zen</button>
+            <button class="hud-icon-btn" id="motion-toggle" type="button" aria-pressed="false" data-i18n="motion_quiet" data-i18n-title="motion_quiet_title" title="Pause orbital motion / calm mode">Calm</button>
+            <button class="hud-icon-btn fullscreen-button" id="expand-room" type="button" aria-pressed="false" aria-label="Enter fullscreen" data-i18n-title="fullscreen_title" title="Toggle fullscreen" data-i18n-aria="fullscreen_label">
+              <svg class="fs-enter" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+              <svg class="fs-exit" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
+              <span data-i18n="fullscreen_enter">Full</span>
+            </button>
+            <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch Holo / Light" data-i18n-title="look_light_title" title="High-Contrast Architectural Daylight" data-i18n-aria="theme_label">☀</button>
+          </div>
+        </details>
       </div>
     </header>
 
+    <dialog id="finder" aria-labelledby="finder-title">
+      <form method="dialog">
+        <strong id="finder-title" data-i18n="find_records">Search</strong>
+        <button type="submit" data-i18n-aria="close" aria-label="Close">×</button>
+      </form>
+      <input id="find-query" type="search" autocomplete="off" data-i18n-aria="find_records" aria-label="Search">
+      <div id="find-results"></div>
+    </dialog>
     <p id="connection-note" class="connection-note" role="status" hidden></p>
 
     <div id="inline-browser" class="inline-browser" hidden>
@@ -95,6 +116,11 @@
       <div class="hive-board" id="hive-board" role="group" aria-label="3D research observatory. Drag to orbit, scroll to zoom, hover to preview a department, and click to enter its deck." data-i18n-aria="board_label">
         <canvas id="holo-gl" class="holo-gl-canvas" aria-hidden="true"></canvas>
         <canvas id="holo-3d" class="holo-3d-canvas" aria-hidden="true"></canvas>
+        <div id="survey-route" hidden>
+          <div id="survey-topic"><select id="survey-select"></select><small></small></div>
+          <a target="_blank" rel="noopener noreferrer"><strong></strong><span></span></a>
+          <a target="_blank" rel="noopener noreferrer"><strong></strong><span></span></a>
+        </div>
 
         <!-- Minimal SVG layer strictly for live arrival flare particles & accessibility compatibility -->
         <svg id="hive-routes" class="hive-overlay-svg" viewBox="0 0 1000 740" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -126,6 +152,16 @@
 
         <!-- Authentic Automated Cultivation Realm Progress + Tactile Sonar / Cinema / Genesis Console -->
         <div class="scene-controls">
+          <div id="survey" hidden>
+            <span id="survey-stage"></span>
+            <span id="survey-result"></span>
+            <a id="survey-module" target="_blank" rel="noopener noreferrer"></a>
+            <a id="survey-crew" target="_blank" rel="noopener noreferrer"></a>
+            <span id="survey-context"></span>
+            <span id="survey-field"></span>
+            <progress id="survey-progress" aria-labelledby="survey-stage" max="1" value="0"></progress>
+          </div>
+          <div id="cruise-caption" hidden></div>
           <div class="human-console" id="human-console" role="region" aria-label="Research progress and observatory controls" data-i18n-aria="controls_label">
             <button type="button" class="human-tool-btn" id="growth-preview-replay" hidden>
               <i aria-hidden="true">⟳</i><span data-i18n="growth_replay">Replay growth</span>
@@ -243,6 +279,7 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
           </div>
         </div>
         <div class="log-wall-sub">
+          <div id="dispatch-history" role="img"><span></span><div></div></div>
           <span id="log-rate-badge" data-i18n="dispatch_initial">HIGH-DENSITY INTEL · CYCLE</span>
           <div class="log-mode-switch" role="group" aria-label="Dispatch display mode" data-i18n-aria="dispatch_modes">
             <button type="button" data-log-mode="latest" aria-pressed="false" data-i18n="log_mode_latest" data-i18n-title="log_mode_latest_title" title="Chronological stream of real observed events">Live</button>
@@ -260,6 +297,12 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
 
       <!-- Floating Translucent Right FUI Telemetry Readout (No Heavy Box Wall!) -->
       <aside class="department-panel" id="department-panel" aria-labelledby="department-title">
+        <div class="brief-tabs">
+          <button type="button" data-brief="department" aria-pressed="true" data-i18n="brief_department">Department</button>
+          <button type="button" data-brief="results" aria-pressed="false" data-i18n="brief_results">Results</button>
+          <button type="button" data-brief="research" aria-pressed="false" data-i18n="brief_research">Research</button>
+        </div>
+        <div id="research-brief"></div>
         <div class="panel-top-band">
           <div class="department-top">
             <span id="department-mode" class="execution-label" data-i18n="exec_sessions">Research Sessions</span>
@@ -449,6 +492,7 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
               <button type="button" data-verdict-filter="all" aria-pressed="true" data-i18n="c_all">All Verdicts</button>
               <button type="button" data-verdict-filter="proved" aria-pressed="false" data-i18n="c_proved">✓ Proved</button>
               <button type="button" data-verdict-filter="refuted" aria-pressed="false" data-i18n="c_refuted">✕ Refuted / Obstruction</button>
+              <button type="button" data-verdict-filter="pending" aria-pressed="false" data-i18n="c_pending">Unconfirmed</button>
             </div>
             <div class="conjecture-summary" id="conjecture-summary" data-i18n="loading_verdicts">Loading archived and newly merged proofs and refutations…</div>
           </div>

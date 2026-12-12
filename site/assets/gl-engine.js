@@ -134,7 +134,7 @@
 
   // Map authentic atlas-branched-dag-v5 3D coordinates [-1000..1000] directly beneath the crowning Akasha Eye!
   function mapAtlasToWorld(nx, ny, nz) {
-    return [nx * 11.4, 1.10 + ny * 5.25, -2.0 + nz * 7.6];
+    return [nx * 14, ny * 14, nz * 14];
   }
 
   // ---- Procedural Architectural Mesh Builder + Sharp Crease Edge Extractor (EdgesGeometry equivalent) ----
@@ -439,6 +439,13 @@
     float n1 = fbm(skyP * 1.85 + vec2(uTime * 0.003, 0.0));
     vec3 depthTint = uTheme > 0.5 ? vec3(0.000, 0.028, 0.010) : vec3(0.024, 0.048, 0.084);
     col += depthTint * (n1 * 0.22) * smoothstep(0.15, 0.85, vUv.y) * (1.0 - uGalaxyBoost * 0.45);
+    if (uTheme < .5) {
+      vec2 dust = skyP + vec2(uYaw * .12, uPitch * .08);
+      float cloud = noise(dust*8.0 + n1*3.2);
+      float band = dust.y - .22 - dust.x*.19 + (n1-.5)*.38 + (cloud-.5)*.08;
+      float haze = exp(-abs(band)*6.2) * (.35 + cloud) * (.3 + n1);
+      col += mix(vec3(.014,.083,.135),vec3(.105,.044,.125),smoothstep(.25,.75,n1)) * haze;
+    }
 
     // Subtle aura strictly behind the crowning Akasha Eye
     vec2 eyeHaloP = p - vec2(0.0, mix(0.24, 0.27, uGalaxyBoost));
@@ -578,7 +585,10 @@
         col *= (1.0 - occ * 0.13);
         col += uLightCol[i] * (diff * att * 0.09);
       } else {
-        col += uLightCol[i] * (diff * att * 0.20 + spec * att * (0.36 + 0.55 * fres));
+        vec2 delta = P.xz - lp.xz;
+        float footprint = exp(-dot(delta,delta)*.85);
+        col *= 1.0 - .38 * footprint;
+        col += uLightCol[i] * (diff * att * .16 + spec * att * (.48 + .64 * fres));
       }
     }
 
@@ -687,7 +697,13 @@
     vec3 col;
     float alpha = uStationAlpha;
 
-    if (vMat > 5.5) {
+    if (vMat > 6.5) {
+      // A pulse follows the arched conduit from its inboard feed to the wing.
+      float phase = fract(abs(vLocalPos.x) * .215 - uTime * (.30 + .08 * uRunning));
+      float current = pow(1.0 - phase, 7.0);
+      col = uAccent * (.28 + .4 * fresnel + 2.6 * current);
+      alpha *= .62 + .37 * current;
+    } else if (vMat > 5.5) {
       // A continuous colour field follows the three lobes of the breathing surface.
       vec3 q = normalize(vLocalPos);
       float field = 0.5 - 0.45*q.y + 0.25*q.z*(3.0*q.x*q.x-q.z*q.z)/max(dot(q.xz,q.xz),0.0001);
@@ -767,7 +783,7 @@
           col += vec3(0.88, 1.0, 0.90) * glyphMask * isHead * 0.95;
         }
         col += skyRefl * specKey * 1.25;
-        col += auroraRim * (specRim * 0.48 + fresnel * 0.88 * activeLift);
+        col += auroraRim * (specRim * .60 + fresnel * .99 * activeLift);
         col += (uTheme > 0.5 ? vec3(0.86, 1.0, 0.90) : vec3(0.96, 0.99, 1.0)) * sharpFresnel * 0.72;
         alpha *= 0.88;
       }
@@ -909,6 +925,7 @@
   uniform float uGatherAlpha[9];
   uniform float uTheme;
   uniform float uGrowthDetail[9];
+  uniform bool uFollowShip;
   out vec3 vCol;
   out float vAlpha;
   out float vKind;
@@ -918,8 +935,12 @@
     int gi = clamp(int(aSlot + 0.5), 0, 8);
     vec4 g = uGather[gi];
     vec3 baseP = aPos;
+    if (aGen < -.15) {
+      baseP.x += sin(uTime*.057 + aPos.y)*.60;
+      baseP.y += cos(uTime*.071 + aPos.z)*.32;
+    }
     // Gentle shader-level nebula filament drift (zero CPU cost!)
-    if (aSize > 18.0) {
+    if (aSize > 18.0 && !uFollowShip) {
       baseP += vec3(
         sin(uTime * 0.20 + aPos.z * 0.45) * 0.18,
         cos(uTime * 0.16 + aPos.x * 0.35) * 0.10,
@@ -953,8 +974,14 @@
     gl_PointSize = min(scaled, (isCloud > 0.5 ? 140.0 : 28.0) * uDpr);
     vCol = mix(aCol, vec3(1.0, 0.98, 0.90), genBloom * 0.55);
     vAlpha = aAlpha * boostAl * uAlphaMul * uGatherAlpha[gi] * genMask * (1.0 + genBloom * 0.45);
+    if (uFollowShip && aGen >= 0.) {
+      float distanceFade = smoothstep(1.3, 5., clip.w);
+      gl_PointSize = max(1.6*uDpr, scaled*(.83 + 1.28*smoothstep(6.,10.,baseSize)));
+      vAlpha *= distanceFade * (.8 + .2*smoothstep(3.,7.,baseSize));
+    }
     // 0 = ambient star, 1 = subtle core halo, 2 = warm conjecture lantern star, 3 = crisp dependency-tiered galaxy star!
     vKind = isAtlasDisc > 0.5 ? 3.0 : (isCloud > 0.5 ? 1.0 : (isLantern > 0.5 ? 2.0 : 0.0));
+    if (uFollowShip && isAtlasDisc > .5 && uTheme < .5) vKind=4.;
     vSeed = fract(sin(dot(aPos.xy + aPos.z * 0.37, vec2(12.9898, 78.233))) * 43758.5453) * 6.28318;
     vHub = (isAtlasDisc > 0.5 ? smoothstep(6.2, 8.0, baseSize) : isNode * smoothstep(5.4, 7.6, baseSize));
     // For the magnified galaxy, separate the stars by reducing their diffuse
@@ -980,6 +1007,14 @@
     vec2 d = gl_PointCoord - 0.5;
     float r = length(d) * 2.0;
     if (r > 1.0) discard;
+    if (vKind > 3.5) {
+      float core = exp(-r*r*mix(4.8,58.,vHub));
+      float halo = vHub*exp(-r*r*5.2)*.22;
+      float ray = vHub*max(0.,1.-r)*exp(-min(abs(d.x),abs(d.y))*62.)*.74;
+      float scintillation = .95+.05*sin(uTime*1.7+vSeed);
+      fragColor = vec4(mix(vCol,vec3(1.),core*.62),min(1.,core+halo+ray)*vAlpha*scintillation);
+      return;
+    }
     if (vKind > 2.5) {
       if (uTheme > 0.5 && uTheme < 1.5) {
         // Matrix Digital Construct Node: sharp phosphor data-diamond/pixel glyph with CRT scan flicker!
@@ -1000,7 +1035,7 @@
       // Crisp jewel-like dependency-tiered astronomical star (amber-gold 345+ hubs get delicate 4-point star glint!)
       float galaxySoft = uTheme < 0.5 ? 0.68 : 1.0;
       float disc = smoothstep(0.78, 0.34, r) * galaxySoft;
-      float softHalo = exp(-r * r * 5.0) * (0.22 + vHub * 0.26);
+      float softHalo = exp(-r * r * 4.3) * (0.22 + vHub * 0.38);
       float glint = vHub * (
         exp(-abs(d.y) * 32.0) * exp(-abs(d.x) * 4.8) +
         exp(-abs(d.x) * 32.0) * exp(-abs(d.y) * 4.8)
@@ -1372,7 +1407,55 @@
       const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
       campus.addBox(Math.cos(a) * 8.95, -0.04, 0.35 + Math.sin(a) * 8.95, 0.26, 0.14, 0.26, 2, -a);
     }
+    // Recessed docking lights, radial ribs and under-deck service ring.
+    campus.addTorusRing(0, -.28, .35, 8.84, .036, 112, 5, 0, 0, 4);
+    for (let i = 0; i < 120; ++i) {
+      const a = i * Math.PI / 60;
+      const x = Math.cos(a), z = Math.sin(a);
+      const major = i % 5 === 0;
+      campus.addBox(x*8.94, .032, .35+z*8.94, major ? .43 : .14, .035, major ? .085 : .04, major ? 3 : 4, a);
+      if (major) campus.addBox(x*8.91, -.15, .35+z*8.91, .25, .32, .135, 2, a);
+    }
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 16; ++j) {
+        const z = j*.41 - 3.55;
+        campus.addBox(side*7.55, .03, z, .25, .27, .30, 2);
+        campus.addBox(side*7.56, .18, z, .12, .04, .21, j%4 ? 4 : 3);
+      }
+      if (typeof StationCurves === 'undefined') continue;
+      for (const lane of [-1, 1]) {
+        const curve = new StationCurves.CatmullRomCurve3(
+          [[1.4,.37,.55],[2.0,.68,.95],[3.3,.58,1.05],[4.1,.26,1.23],[5.2,.21,1.6]]
+            .map(([x,y,z]) => new StationCurves.Vector3(side*x,y,lane*z-.45)));
+        const points = curve.getSpacedPoints(28);
+        const frames = curve.computeFrenetFrames(28, false);
+        let last;
+        points.forEach((p, i) => {
+          const ring = Array.from({length: 6}, (_,j) => {
+            const a = j*Math.PI/3;
+            return p.clone().addScaledVector(frames.normals[i], .043*Math.cos(a))
+              .addScaledVector(frames.binormals[i], .043*Math.sin(a)).toArray();
+          });
+          if (last) ring.forEach((v,j) => {
+            const k = (j+1)%6;
+            campus.addPolygon([last[j], last[k], ring[k], v], i%7 === 0 ? 2 : 7);
+          });
+          last = ring;
+        });
+      }
+    }
     g.campus = campus.build(gl, 20);
+    const dial = new MeshBuilder();
+    dial.addTorusRing(0, 0, 0, 1, .022, 64, 5, 0, 0, 2);
+    for (let k=0; k<48; ++k) {
+      const a = k*Math.PI/24;
+      const major = k%6 === 0;
+      dial.addBox(Math.cos(a), .018, Math.sin(a), major ? .18 : .062, .032, major ? .05 : .026, major ? 3 : 4, a);
+    }
+    g.dial = dial.build(gl, 24);
+    const scan = new MeshBuilder();
+    scan.addTorusRing(0, 0, 0, 1, .018, 64, 4, 0, 0, 4);
+    g.scan = scan.build(gl, 25);
 
     // BRANCH A (02 独立评审 · 红队审计支路): Independent inner violet sliding busbar (z = 3.08, x = -5.40..+3.60)
     // Physically isolated from Studio's feeder at x = +4.25 (zero crossing!)
@@ -1900,12 +1983,14 @@
       return [0, 1, 2].map(i => q[b + i] + (p[i] - q[b + i]) * g[o + 3] * st[b + i] + g[o + i]);
     }
 
-    bindGather(prog) {
+    bindGather(prog, highlightCid = null, gain = 1) {
       const gl = this.gl;
       gl.uniform4fv(prog.u.uGather, this.gatherVec);
       gl.uniform3fv(prog.u.uGatherPivot, this.gatherPivot);
       gl.uniform3fv(prog.u.uGatherStretch, this.gatherStretch);
-      gl.uniform1fv(prog.u.uGatherAlpha, this.gatherAlpha);
+      const alpha = highlightCid == null ? this.gatherAlpha : this.gatherAlpha.slice();
+      if (highlightCid != null) alpha[highlightCid + 1] *= gain;
+      gl.uniform1fv(prog.u.uGatherAlpha, alpha);
       if (prog === this.starProg) gl.uniform1fv(prog.u.uGrowthDetail, this.growthDetail);
     }
 
@@ -2003,7 +2088,7 @@
     // in their authentic atlas-branched-dag-v5 3D topology — ZERO fake smoke, 100% real mathematical structure!
     syncFullAtlas(atlasData, themeIdx) {
       if (!atlasData || !atlasData.nodes || !atlasData.nodes.length) return;
-      const key = `${atlasData.nodes.length}:${atlasData.edges?.length || 0}:${themeIdx}`;
+      const key = `${atlasData.truth_release_digest}:${atlasData.nodes.length}:${atlasData.edges?.length || 0}:${themeIdx}`;
       if (key === this.atlasHash) return;
       this.atlasHash = key;
 
@@ -2027,11 +2112,11 @@
               [0.86, 1.00, 0.66]
             ]
           : [
-              [0.36, 0.54, 0.75], // 0 leaves: #5c8abf
-              [0.49, 0.74, 0.87], // 1-5: #7dbdde
-              [0.30, 0.84, 0.74], // 6-63: #4cd6bd
-              [0.18, 0.91, 0.76], // 64-344: #2ee8c2
-              [0.97, 0.78, 0.38]  // 345+ core hubs: #f7c761
+              [0.55,0.69,0.87],
+              [0.65,0.78,0.92],
+              [0.77,0.87,1.0],
+              [0.86,0.94,1.0],
+              [1.00,0.98,0.93]
             ];
       const tierSizes  = [3.15, 4.05, 5.25, 7.05, 9.85];
       const tierAlphas = isLight
@@ -2089,7 +2174,8 @@
         const cu = tierColors[tu], cv = tierColors[tv];
         const gEdge = Math.max(nodeGen[u], nodeGen[v]);
         const hi = (tu >= 3 || tv >= 3);
-        const al = isLight ? (hi ? 0.24 : 0.14) : (hi ? 0.22 : 0.115);
+        const length = Math.hypot(worldX[u]-worldX[v], worldY[u]-worldY[v], worldZ[u]-worldZ[v]);
+        const al = (isLight ? .16 : hi ? .095 : .065) / (1 + length*length*2.5);
         const mixT = hi ? 0.55 : 0.25;
         const rU = edgeBaseCol[0] * (1 - mixT) + cu[0] * mixT;
         const gU = edgeBaseCol[1] * (1 - mixT) + cu[1] * mixT;
@@ -2174,10 +2260,11 @@
       // 1. Deep-space ambient starfield dome (quiet, serene astronomical backdrop, aGen = -0.1 always present)
       let seed = 7331;
       const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-      for (let i = 0; i < 420; i++) {
+      for (let i = 0; i < 1160; i++) {
         const theta = rand() * Math.PI * 2;
         const elev = -0.02 + rand() * 0.78;
-        const rad = 36 + rand() * 24;
+        const near = i >= 980;
+        const rad = near ? 9 + rand()*10 : 36 + rand() * 24;
         const x = Math.cos(theta) * Math.cos(elev) * rad;
         const y = Math.sin(elev) * rad + 1.0;
         const z = Math.sin(theta) * Math.cos(elev) * rad - 8.0;
@@ -2187,7 +2274,7 @@
             ? (i % 5 === 0 ? [0.48, 0.82, 0.60] : [0.12, 0.68, 0.34])
             : (i % 6 === 0 ? [0.82, 0.86, 0.92] : [0.58, 0.70, 0.82]);
         const alpha = isLight ? 0.18 : (isMatrixPal ? 0.12 + rand() * 0.22 : 0.06 + rand() * 0.14);
-        starData.push(x, y, z, tone[0], tone[1], tone[2], 1.3 + rand() * 1.9, alpha, 0, -0.1);
+        starData.push(x, y, z, tone[0], tone[1], tone[2], 1.3 + rand() * 1.9, alpha, 0, near ? -.2 : -.1);
       }
 
       // 2. Real Lean Verified Truth DAG stars on the 3D Orbital Spiral Galaxies — sized & colored by real dependency tier!
@@ -2265,7 +2352,7 @@
           if (cl.name === 'Other') continue;
           const [cx3, cy3, cz3] = mapStarToCelestialRing(cl.center[0] / 1000, cl.center[1] / 1000, cl.center[2] / 1000, cl.id, this.clusterCenters);
           const col = (nebPalette && nebPalette[cl.id % nebPalette.length]) || [128, 198, 232];
-          this.skyClusters.push({ cl, x: cx3, y: cy3, z: cz3, col });
+          this.skyClusters.push({ cl, x: cx3, y: cy3, z: cz3, col, faceYaw: -(CELESTIAL_ANCHORS[cl.id]?.[0] || 0) });
           clusterPosById.set(cl.id, [cx3, cy3, cz3]);
           if (!isLight) {
             const cHalo = isMatrixPal ? [0.12, 0.62, 0.34] : [col[0] / 255 * 0.55, col[1] / 255 * 0.68, col[2] / 255 * 0.80];
@@ -2343,7 +2430,8 @@
           if (!pu || !pv) continue;
           const cu = stars[u][3], cv = stars[v][3];
           if (cu !== cv) continue;
-          if (Math.hypot(pu[0] - pv[0], pu[1] - pv[1], pu[2] - pv[2]) > 2.35) continue;
+          const length = Math.hypot(pu[0] - pv[0], pu[1] - pv[1], pu[2] - pv[2]);
+          if (length > 2.35) continue;
           const gEdge = Math.max(0.02, Math.min(0.99, Math.max(stars[u][4] || 0, stars[v][4] || 0) / 100));
           const tu = (stars[u].length > 6 ? stars[u][6] : 1), tv = (stars[v].length > 6 ? stars[v][6] : 1);
           const hi = (tu >= 3 || tv >= 3);
@@ -2487,6 +2575,7 @@
       const gl = this.gl;
       if (this.contextLost || gl.isContextLost()) return;
       const tAnim = quiet ? 4.2 : t;
+      this.detailLevel = params.detailLevel !== false;
       const isLight = themeIdx > 1.5;
       const isMatrix = themeIdx > 0.5 && themeIdx < 1.5;
       this.syncScholarBeacons(scholarCount, isLight);
@@ -2585,6 +2674,10 @@
         lCol[i * 3 + 1] = e.rgb[1] / 255;
         lCol[i * 3 + 2] = e.rgb[2] / 255;
         lPow[i] = (e.eye ? 0.55 : (e.isSel ? 2.6 : e.running ? 1.55 : 0.78)) * Math.max(stationAlpha, 0.28);
+        if (e.pulse && !quiet) {
+          lCol.set(e.signalColor, i*3);
+          lPow[i] *= 1 + e.pulse * 1.6;
+        }
       }
 
       // 1B. STRATUM 1 — LOWERED REFLECTIVE GROUND ABYSS FLOOR
@@ -2695,8 +2788,28 @@
           const accent = [e.rgb[0] / 255, e.rgb[1] / 255, e.rgb[2] / 255];
           const act = e.isSel ? 1.0 : (focusedId === e.id ? 1.0 : 0.0);
           const run = e.running ? 1.0 : 0.0;
+          const signal = quiet ? 0 : (e.pulse || 0);
           const edgeA = isLight ? 0.38 : (0.36 + act * 0.32);
           const y0 = e.y || 0;
+          if (!e.eye) {
+            const core = e.id === 'verification';
+            const speed = (.09 + .017 * e.order) * (1 + .75 * (e.load || 0));
+            const a = tAnim * speed * (e.order%2 ? -1 : 1);
+            const r = bootK * (core ? 1.55 : .93);
+            const tint = signal > 0 ? e.signalColor : accent;
+            M4.compose(this.modelMat, e.x, y0 + .22, e.z, 0, a, 0, r, 1, r);
+            this.drawMesh(this.geo.dial, this.modelMat, tint, Math.max(act,signal), run, themeIdx, tAnim, .14, entAlpha, genesisRadius);
+            if (core || (this.detailLevel && (e.isSel || stationFocus > .5))) {
+              const scale = r * .82;
+              M4.compose(this.modelMat, e.x, y0 + (core ? .85 : .5), e.z, .22, -a*2.1, .12, scale, .75, scale);
+              this.drawMesh(this.geo.dial, this.modelMat, tint, act, run, themeIdx, tAnim, .12, entAlpha, genesisRadius);
+            }
+            if (signal > .01 || (core && run)) {
+              const sweep = signal > .01 ? 1 - signal : (tAnim * .35)%1;
+              M4.compose(this.modelMat, e.x, y0+.24+sweep*1.62, e.z, 0, 0, 0, r*.8, 1, r*.8);
+              this.drawMesh(this.geo.scan, this.modelMat, tint, 1, run, themeIdx, tAnim, .22, entAlpha * Math.sin(sweep*Math.PI), genesisRadius);
+            }
+          }
 
           if (!e.eye && e.id !== 'verification') {
             M4.compose(this.modelMat, e.x, y0 + 0.10, e.z, 0, 0, 0, bootK, bootK, bootK);
@@ -2806,7 +2919,7 @@
           if (ver && stationAlpha > 0.05) {
             const vc = [ver.rgb[0] / 255, ver.rgb[1] / 255, ver.rgb[2] / 255];
             const loadBeat = 0.85 + 0.15 * Math.sin(tAnim * (1.2 + ciLoad * 2.4));
-            this.drawVolumetricPillar(ver.x, (ver.y || 0) + 0.15, ver.z, 0.96, 4.4, vc, (0.10 + ciLoad * 0.10) * loadBeat * stationAlpha);
+            this.drawVolumetricPillar(ver.x, (ver.y || 0) + 0.15, ver.z, 0.96, 4.4, vc, (.15 + ciLoad * .14 + (ver.pulse || 0)*.18) * loadBeat * stationAlpha);
             this.drawVolumetricPillar(ver.x, -1.35, ver.z, 0.56, 1.35, vc, (0.16 + ciLoad * 0.18) * loadBeat * stationAlpha);
           }
           if (eyeEnt && (!galaxyFocused || stationAlpha > 0.05)) {
@@ -2879,6 +2992,7 @@
           gl.uniformMatrix4fv(sp.u.uViewProj, false, this.viewProj);
           gl.uniform1f(sp.u.uDpr, this.dpr);
           gl.uniform1f(sp.u.uAlphaMul, atlasVis);
+          if (params.survey) gl.uniform1i(sp.u.uFollowShip, 1);
           gl.uniform1f(sp.u.uTime, tAnim);
           gl.uniform1f(sp.u.uGenesisCut, genesisCut);
           gl.uniform1f(sp.u.uGalaxyBoost, 0.0);
@@ -2892,6 +3006,7 @@
           gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 40, 32);
           gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 40, 36);
           gl.drawArrays(gl.POINTS, 0, this.geo.atlasNodeCount);
+          if (params.survey) gl.uniform1i(sp.u.uFollowShip, 0);
           gl.disableVertexAttribArray(3);
           gl.disableVertexAttribArray(4);
           gl.disableVertexAttribArray(5);
@@ -2902,7 +3017,7 @@
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
           // Sacred counter-rotating 3D Astrolabe Meridian Rings framing the orbital galaxy plane
-          if (this.geo.celestialRings && this.geo.celestialRings.count > 0) {
+          if (!params.survey && this.geo.celestialRings && this.geo.celestialRings.count > 0) {
             if (!isLight) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
@@ -2951,7 +3066,7 @@
           }
 
           // Clean, gossamer intra-galaxy DAG constellation skeleton (alpha-blended so arms stay razor-sharp!)
-          if (this.geo.dagEdgeCount > 0) {
+          if (this.geo.dagEdgeCount > 0 && (!params.survey || vessel?.beam > .01)) {
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
@@ -2983,8 +3098,9 @@
             gl.uniform1f(sp.u.uGenesisCut, genesisCut);
             gl.uniform1f(sp.u.uGalaxyBoost, galaxyBoost);
             gl.uniform1f(sp.u.uTheme, themeIdx);
-            this.bindGather(sp);
+            this.bindGather(sp, params.survey ? vessel?.target.cid : null, 1.28);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.geo.starVbo);
+            if (params.survey) gl.uniform1i(sp.u.uFollowShip, 1);
             gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
             gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
             gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 40, 24);
@@ -2992,6 +3108,7 @@
             gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 40, 32);
             gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 40, 36);
             gl.drawArrays(gl.POINTS, 0, this.geo.starCount);
+            if (params.survey) gl.uniform1i(sp.u.uFollowShip, 0);
             gl.disableVertexAttribArray(3);
             gl.disableVertexAttribArray(4);
             gl.disableVertexAttribArray(5);
@@ -3065,7 +3182,7 @@
 
       gl.useProgram(this.blurProg.p);
       gl.uniform1i(this.blurProg.u.uTex, 0);
-      for (let pass = 0; pass < 2; pass++) {
+      for (let pass = 0; pass < (this.detailLevel ? 2 : 1); pass++) {
         const spread = pass === 0 ? 0.90 : 1.70;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomB.fbo);
         gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
@@ -3089,7 +3206,7 @@
       gl.uniform1i(this.compProg.u.uBloom, 1);
       gl.uniform1f(this.compProg.u.uTheme, themeIdx);
       gl.uniform1f(this.compProg.u.uTime, tAnim);
-      const baseBloom = isLight ? 0.12 : (isMatrix ? 0.52 : 0.30);
+      const baseBloom = isLight ? 0.12 : (isMatrix ? 0.52 : 0.43);
       gl.uniform1f(this.compProg.u.uBloomStrength, baseBloom * (1.0 - cosmosSharp * 0.44));
       gl.uniform1f(this.compProg.u.uExposure, exposure);
       drawFullQuad();

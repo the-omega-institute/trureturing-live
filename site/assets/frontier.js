@@ -143,6 +143,80 @@ const Lean4HumanFrontier = (() => {
     return out;
   }
 
+  // Editorial pairings, never proof dependencies. The ledger owns all verdicts and credits.
+  const expeditions = [
+    ['Wigner 时间延迟', 'Wigner time delay',
+      'L4H-20261209-034816-14A1-NovaesStrongAbsorptionCumulants', '强吸收下，时间延迟的累积量是否符合 Novaes 猜想？',
+      'L4H-20261209-040958-3ABC-NovaesWeakAbsorptionCumulants', '通道数有限、吸收较弱时，累积量还满足猜想吗？'],
+    ['对称符号矩阵', 'Symmetric sign matrices',
+      'L4H-20261208-225428-F537-NikiforovRankSixSymmetricSignMatrices', 'Nikiforov 问题 2.20 中的秩六对称符号矩阵存在吗？',
+      'L4H-20261208-232813-6C65-NikiforovProblem216SymmetricSignMatrixRanks', '非零奇异值全部相等时，对称符号矩阵能取哪些秩？'],
+    ['量子信道收缩', 'Quantum channel contraction',
+      'L4H-20261209-165342-E339-HiaiRuskaiCQContractionCoefficients', '量子比特 CQ 信道的黎曼收缩系数是否符合猜想 6.3？',
+      'L4H-20261209-172549-7625-HiaiRuskaiCQCenterAllMetrics', '不保持单位元的量子比特 CQ 信道在所有单调度量下都以中心为最优点吗？'],
+    ['Hankel 行列式', 'Hankel determinants',
+      'L4H-20261209-112326-82B3-SobolewskiUlasConjecture57CyclotomicHankelZeros', 'Hankel 行列式的单位根零点是否满足猜想 5.7？',
+      'L4H-20261209-153945-6F9D-SobolewskiUlasHankelQuestion64', '二进制数位构成的 Hankel 行列式有哪些有界次数的根？'],
+    ['标准化矩', 'Standardized moments',
+      'L4H-20261209-050235-1EAE-MeerWeeksOneSidedStandardizedFifthMoment', '单侧有界分布的标准化五阶矩是否满足 Meer–Weeks 猜想？',
+      'L4H-20261209-045301-1505-MeerWeeksHigherStandardizedMomentExtrema', '两点分布能否给出更高阶标准化矩的极值界？'],
+    ['图的手套数', 'Glove numbers',
+      'L4H-20261210-061828-82E6-CompleteGraphGloveNumber', '完全图的手套数是否符合 Byrne 等人的猜想 2？',
+      'L4H-20261208-040753-CA0C-CubicGloveLimsup', '三正则图的手套数在极限下如何变化？'],
+    ['非对称空间', 'Asymmetric spaces',
+      'L4H-20261209-010303-1DAB-AgyingiGaba87QHyperconvexAsymmetricNorm', '非对称赋范空间的 q-超凸性是否满足问题 8.7 的条件？',
+      'L4H-20261209-010912-1DAD-AgyingiGabaProblem81', '最小元轨道与 Smyth 完备性之间有什么关系？']
+  ];
+
+  const surveyStops = {
+    'Wigner time delay': [['强吸收下的累积量','Strong absorption'],['有限通道 · 弱吸收','Weak absorption · finite channels']],
+    'Symmetric sign matrices': [['秩六矩阵的存在性','Rank-six existence'],['可取的矩阵秩','Possible ranks']],
+    'Quantum channel contraction': [['黎曼收缩系数','Contraction coefficient'],['中心是否最优','Center optimality']],
+    'Hankel determinants': [['单位根零点','Roots of unity'],['有界次数的根','Bounded-degree roots']],
+    'Standardized moments': [['标准化五阶矩','Fifth moment'],['高阶矩的极值界','Higher-moment bounds']],
+    'Glove numbers': [['完全图','Complete graphs'],['三正则图的极限','Cubic graph limits']],
+    'Asymmetric spaces': [['q-超凸性','q-Hyperconvexity'],['Smyth 完备性','Smyth completeness']]
+  };
+
+  function surveyRoute(data) {
+    const rows = data.problems.map(row);
+    const byId = new Map(rows.map(p => [p.id, p]));
+    const route = [];
+    for (const [zh, en, first, question, second, next] of expeditions) {
+      const a = byId.get(first), b = byId.get(second);
+      if (!a?.status || !a.at || !b || a.cid !== b.cid) continue;
+      const theme = { zh, en };
+      const [firstStop, secondStop] = surveyStops[en];
+      route.push({ ...a, theme, question, part: 1, stop: firstStop },
+        { ...b, theme, question: next, part: 2, stop: secondStop });
+    }
+    if (route.length) return route;
+    // If all featured records retire, retain a predictable field-by-field tour.
+    return patrol(data).sort((a,b) => a.cid-b.cid || b.status-a.status);
+  }
+
+  // Spatial sweep of the published atlas. A waypoint is a scanner origin, never a DAG vertex.
+  function surveySweep(atlas, origin, radius, mapPoint) {
+    const nodes = new Map(), edges = [];
+    const {nodes:raw,edges:pairs} = atlas;
+    for (let i=0; i<raw.length; i+=5) {
+      const xyz = mapPoint(raw[i]/1000,raw[i+1]/1000,raw[i+2]/1000);
+      const distance = Math.hypot(...xyz.map((v,k)=>v-origin[k]));
+      if (distance <= radius) nodes.set(i/5,{id:i/5,xyz,distance,degree:0});
+    }
+    for (let i=0; i<pairs.length; i+=2) {
+      const a=nodes.get(pairs[i]), b=nodes.get(pairs[i+1]);
+      if (!a || !b) continue;
+      const length = Math.hypot(...a.xyz.map((v,k)=>v-b.xyz[k]));
+      if (length > 1.35) continue;
+      a.degree++;
+      b.degree++;
+      edges.push({a,b,distance:Math.max(a.distance,b.distance)});
+    }
+    const byDistance = (a,b) => a.distance-b.distance;
+    return {nodes:[...nodes.values()].filter(n=>n.degree).sort(byDistance),edges:edges.sort(byDistance),radius};
+  }
+
   // ---- Discoverers ------------------------------------------------------------------------
   // What the ledger records about each discoverer: verdicts, the galaxies their first solutions
   // fall in, and the provenance of the questions they answered.
@@ -554,7 +628,7 @@ const Lean4HumanFrontier = (() => {
   const contributorUrl = (lang, id) => `${PORTAL}/${locale(lang)}/contributors/${encodeURIComponent(id)}`;
 
   return {
-    hash, row, place, stars, patrol, profiles, form, figure, turn, constellation, proofUses,
+    hash, row, place, stars, patrol, surveyRoute, surveySweep, profiles, form, figure, turn, constellation, proofUses,
     vessel, vesselScale, tempo, tower, craft, TOWER_TOP, TOWER_TIERS,
     portalUrl, pageUrl, agentUrl, problemUrl, contributorUrl
   };
