@@ -47,7 +47,7 @@ const state = {
   hovered: null,
   hoveredSeat: null,
   mode: 'organization',
-  layer: 'mix',
+  layer: 'station',
   follow: true,
   quiet: reduced,
   filter: 'all',
@@ -2909,13 +2909,8 @@ function setMode(mode) {
   }
 }
 
-function classifyConjectureVerdict(text) {
-  return /counterexample|disprov|refut|falsif|obstruct|impossib|diverg|witness|distinguish|反例|反驳|证伪|障碍/i.test(String(text || ''))
-    ? 'refuted'
-    : 'proved';
-}
-
-function isSettledMathRecord(a) {
+// Keywords select activity for review. Only the archive supplies a verdict.
+function isMathUpdate(a) {
   const settled = (a.kind === 'contribution' && a.status === 'merged') || (a.kind === 'task' && a.status === 'closed');
   if (!settled) return false;
   if (!['research', 'verification', 'books', 'publication'].includes(a.department)) return false;
@@ -2933,7 +2928,7 @@ function conjectureRecords() {
     if (!item || !item.title) continue;
     const normUrl = String(item.proof_url || item.id || '').trim();
     if (normUrl && byUrl.has(normUrl)) continue;
-    const verdict = item.verdict === 'refuted' || item.verdict === 'obstruction' ? 'refuted' : 'proved';
+    const verdict = safeURL(item.proof_url) !== '#' && ['refuted', 'obstruction', 'proved'].includes(item.verdict) ? item.verdict : 'pending';
     const areaRaw = item.area || '数学研究';
     const evRaw = item.evidence_kind || 'Lean 归档';
     const rec = {
@@ -2943,7 +2938,7 @@ function conjectureRecords() {
       enTitle: englishText(item.title),
       area: isEn() ? (AREA_ZH_TO_EN[areaRaw] || englishText(areaRaw, 'Math Research')) : areaRaw,
       summary: isEn()
-        ? englishText(item.en_summary, verdict === 'refuted' ? 'Formally verified refutation / obstruction archived in Lean 4.' : 'Formally certified theorem archived in Lean 4.')
+        ? englishText(item.en_summary, 'Archived research record.')
         : (item.summary || ''),
       url: item.proof_url || '',
       evidenceKind: isEn() ? (EVIDENCE_ZH_TO_EN[evRaw] || englishText(evRaw, 'Archived evidence')) : evRaw,
@@ -2954,28 +2949,26 @@ function conjectureRecords() {
     list.push(rec);
   }
 
-  // 2. Automatically append newly observed live settled Lean proofs & refutations
+  // 2. Public activity cannot establish a mathematical verdict
   const liveAll = [...(view()?.recent || []), ...departments().flatMap(d => d.activities || [])];
   const seenIds = new Set();
   for (const a of liveAll) {
     if (!a || seenIds.has(a.id)) continue;
     seenIds.add(a.id);
-    if (!isSettledMathRecord(a)) continue;
+    if (!isMathUpdate(a)) continue;
     const normUrl = String(a.url || '').trim();
     if (normUrl && byUrl.has(normUrl)) continue;
     const copy = copyFor(a);
-    const verdict = classifyConjectureVerdict(`${a.label || ''} ${a.summary || ''}`);
+    const verdict = 'pending';
     const rec = {
       id: a.id,
       verdict,
-      title: cleanWorkTitle(a, department(a.department) || { id: a.department }),
+      title: a.label || cleanWorkTitle(a, department(a.department) || { id: a.department }),
       enTitle: englishText(a.label),
       area: copy?.area || L('数学研究', 'Math Research'),
-      summary: a.kind === 'task'
-        ? L('已结案的公开研究单元，结论与验证路径已归档。', 'Closed public research unit with archived verdict and verification trail.')
-        : L('已通过 Lean 自动化检验并合入主分支的公开数学提交。', 'Public mathematical proof verified by Lean CI and merged to the main branch.'),
+      summary: L('数学结论尚待核验。', 'Mathematical outcome unconfirmed.'),
       url: normUrl,
-      evidenceKind: a.kind === 'task' ? L('已结案课题', 'Closed Thread') : L('Lean 已合入', 'Lean Merged'),
+      evidenceKind: a.kind === 'task' ? L('已结案课题', 'Closed Thread') : L('PR 已合并', 'PR merged'),
       settledAt: a.at || '',
       live: true
     };
@@ -2983,44 +2976,179 @@ function conjectureRecords() {
     list.push(rec);
   }
 
-  list.sort((a, b) => Number(b.live) - Number(a.live) || timestamp(b.settledAt) - timestamp(a.settledAt));
+  list.sort((a, b) => Number(a.live) - Number(b.live) || timestamp(b.settledAt) - timestamp(a.settledAt));
   return list;
 }
+
+const hasVerdict = rec => rec.verdict !== 'pending';
+function verdictLabel(rec) {
+  if (rec.verdict === 'proved') return L('已证明', 'Proved');
+  if (rec.verdict === 'obstruction') return L('方法受限', 'Obstruction');
+  if (rec.verdict === 'refuted') return L('反驳 / 障碍', 'Refutation / obstruction');
+  return L('待核验', 'Unconfirmed');
+}
+
+let briefIndex = 0;
+function renderBrief(records = conjectureRecords()) {
+  const pane = $('#research-brief');
+  const tab = $('.brief-tabs [aria-pressed="true"]').dataset.brief;
+  const items = records.filter(r => tab === 'results' ? hasVerdict(r) : r.live);
+  const signature = JSON.stringify([curLang(), tab, briefIndex, items.map(r => [r.id, r.title, r.url, r.verdict, r.settledAt])]);
+  if (pane.dataset.signature === signature) return;
+  pane.dataset.signature = signature;
+  pane.replaceChildren();
+  if (tab === 'department') return;
+  if (!items.length) {
+    pane.append(element('p', tab === 'research' ? L('暂无新的研究提交或结案记录。', 'No recent research merges or closures.') : L('暂无归档成果。', 'No archived results available.')));
+    return;
+  }
+  if (tab === 'research') {
+    for (const rec of items) {
+      const row = rec.url ? external('', rec.url, 'brief-row') : element('div', '', 'brief-row');
+      row.append(element('small', rec.evidenceKind + ' · ' + relative(rec.settledAt)), element('strong', rec.title));
+      pane.append(row);
+    }
+    return;
+  }
+  const index = briefIndex % items.length;
+  const record = items[index];
+  const meta = element('div', '', 'brief-meta');
+  meta.append(element('span', record.area + ' · ' + verdictLabel(record)), element('time', record.settledAt.slice(0,10)));
+  const actions = element('div', '', 'brief-actions');
+  actions.append(external(L('查看来源 ↗', 'View source ↗'), record.url));
+  const pager = element('div', '', 'brief-pager');
+  for (const step of [-1,1]) {
+    const button = element('button', step === 1 ? '›' : '‹');
+    button.type = 'button';
+    button.dataset.step = step;
+    button.title = step === 1 ? L('下一条', 'Next result') : L('上一条', 'Previous result');
+    button.setAttribute('aria-label', button.title);
+    button.addEventListener('click', () => {
+      briefIndex = (index + step + items.length) % items.length;
+      renderBrief();
+      pane.querySelector('[data-step="' + step + '"]')?.focus({preventScroll: true});
+    });
+    pager.append(button);
+    if (step < 0) pager.append(element('span', (index + 1) + ' / ' + items.length));
+  }
+  if (items.length > 1) actions.append(pager);
+  const title = record.title.replace(/（反驳\s*\/\s*障碍）$/, '');
+  pane.append(meta, element('h2', title), element('p', record.summary), actions);
+  pane.scrollTop = 0;
+}
+
+for (const tab of document.querySelectorAll('[data-brief]')) {
+  tab.addEventListener('click', () => {
+    for (const other of document.querySelectorAll('[data-brief]')) other.setAttribute('aria-pressed', String(tab === other));
+    renderBrief();
+  });
+}
+
+const optionsMenu = $('#display-options');
+document.addEventListener('click', event => {
+  if (!optionsMenu.contains(event.target) || event.target.closest('.mode-switch, #hud-zen-toggle, #expand-room')) optionsMenu.open = false;
+});
+const finder = $('#finder');
+const queryInput = $('#find-query');
+
+function renderMatches() {
+  const list = $('#find-results');
+  const query = queryInput.value.trim().toLowerCase().replaceAll('.', '/');
+  list.replaceChildren();
+  function match(title, meta, href, target = '', keywords = '') {
+    if (list.childElementCount >= 40) return;
+    const text = [title, meta, href, keywords].join(' ').toLowerCase().replaceAll('.', '/');
+    if (!text.includes(query)) return;
+    const row = target ? element('button', '') : external('', href);
+    if (target) {
+      row.type = 'button';
+      row.addEventListener('click', () => {
+        finder.close();
+        skipIntroCinema();
+        if (target.startsWith('module:')) showSkyRecord(target, new AbortController().signal);
+        else showGuideScene(target);
+      });
+    } else row.addEventListener('click', () => finder.close());
+    row.append(element('small', meta), element('strong', title));
+    list.append(row);
+  }
+  for (const d of departments()) match(langDeptLabel(d.id, d.label), L('空间站','Station'), '', 'department:' + d.id, d.id);
+  for (const r of conjectureRecords()) {
+    if (r.url) match(r.title, r.area + ' · ' + verdictLabel(r), r.url, '', r.id + ' ' + r.enTitle);
+  }
+  const rows = galaxyDetail.data?.stars || [];
+  for (let i = 0; i < rows.length && list.childElementCount < 40; i++) {
+    const ref = skyModuleRef(i);
+    match(ref.title, 'Lean · ' + ref.module, galaxyNodeSourceUrl(ref.module, galaxyDetail.data.source_commit), ref.target);
+  }
+  for (const [id,,,title,,,author] of lean4human.data?.problems || []) {
+    if (list.childElementCount >= 40) break;
+    match(title, 'Lean4Human · ' + author, frontierApi().problemUrl(curLang(), id), '', id);
+  }
+  if (!list.childElementCount) list.append(element('p', L('未找到匹配记录', 'No matches')));
+  if (list.childElementCount === 40) list.append(element('p', L('仅显示前 40 项', 'First 40 matches shown')));
+}
+
+async function openFinder() {
+  if (finder.open) return;
+  finder.showModal();
+  queryInput.placeholder = L('部门、研究档案、Lean 模块样本、Lean4Human 题目', 'Departments, research, sampled Lean modules, Lean4Human');
+  queryInput.select();
+  renderMatches();
+  await Promise.all([loadTruthNebula(), loadLean4Human()]);
+  await loadGalaxyDetails(true);
+  if (finder.open && document.activeElement === queryInput) renderMatches();
+}
+$('#find-open').addEventListener('click', openFinder);
+queryInput.addEventListener('input', renderMatches);
+queryInput.addEventListener('keydown', event => {
+  if (event.isComposing || !['Enter', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault();
+  const first = $('#find-results :is(a,button)');
+  if (event.key === 'Enter') first?.click();
+  else first?.focus();
+});
+finder.addEventListener('click', event => {
+  if (event.target === finder) finder.close();
+});
 
 function renderConjectures() {
   const container = $('#conjecture-cards');
   const countBadge = $('#conjectures-tab-count');
   const summaryEl = $('#conjecture-summary');
   const all = conjectureRecords();
-  state.settledConjectures = all;
+  state.settledConjectures = all.filter(hasVerdict);
+  renderBrief(all);
   const byCid = new Map();
-  for (const rec of all) {
+  for (const rec of state.settledConjectures) {
     const cid = matchGalaxyCidForText(`${rec.area || ''} ${rec.title || ''} ${rec.enTitle || ''}`);
     byCid.set(cid, (byCid.get(cid) || 0) + 1);
   }
   state.conjecturesByCid = byCid;
   const provedCount = all.filter(r => r.verdict === 'proved').length;
-  const refutedCount = all.filter(r => r.verdict === 'refuted').length;
+  const refutedCount = state.settledConjectures.length - provedCount;
+  const pending = all.length - state.settledConjectures.length;
   if (countBadge) countBadge.textContent = all.length ? String(all.length) : '';
   if (summaryEl) {
     summaryEl.textContent = isEn()
-      ? `Proved ${provedCount} · Refuted / Obstruction ${refutedCount} · Curated archive + live merged Lean proofs`
-      : `已证明 ${provedCount} · 反驳/障碍 ${refutedCount} · 永久归档 site/data/conjectures.json + 实时合入`;
+      ? `Proved ${provedCount} · Refutations / obstructions ${refutedCount} · Unconfirmed ${pending}`
+      : `已证明 ${provedCount} · 反驳或障碍 ${refutedCount} · 待核验 ${pending}`;
   }
   if (!container) return;
   const filtered = state.verdictFilter === 'all'
     ? all
-    : all.filter(r => r.verdict === state.verdictFilter);
+    : all.filter(r => r.verdict === state.verdictFilter || (r.verdict === 'obstruction' && state.verdictFilter === 'refuted'));
   container.replaceChildren();
   if (!filtered.length) {
     container.append(element('p', L('当前筛选条件下暂无已归档结论，自动化证明与反驳合入后会自动追加于此。', 'No archived verdicts match this filter; newly merged proofs and refutations append here automatically.'), 'loading'));
     return;
   }
-  for (const rec of filtered.slice(0, 36)) {
-    const card = rec.url ? external('', rec.url, 'conjecture-card' + (rec.verdict === 'refuted' ? ' is-refuted' : '')) : element('article', '', 'conjecture-card' + (rec.verdict === 'refuted' ? ' is-refuted' : ''));
+  for (const rec of filtered) {
+    const style = 'is-' + (rec.verdict === 'obstruction' ? 'refuted' : rec.verdict);
+    const card = rec.url ? external('', rec.url, 'conjecture-card ' + style) : element('article', '', 'conjecture-card ' + style);
     const head = element('div', '', 'conjecture-card-head');
     head.append(
-      element('span', rec.verdict === 'refuted' ? tr('c_refuted', '✕ 反驳 / 障碍') : tr('c_proved', '✓ 已证明'), 'verdict-badge ' + (rec.verdict === 'refuted' ? 'is-refuted' : 'is-proved')),
+      element('span', verdictLabel(rec), 'verdict-badge ' + style),
       element('span', `${rec.area} · ${rec.evidenceKind}`, 'mono-meta')
     );
     const titleEl = element('strong', rec.title, 'conjecture-card-title');
@@ -3028,8 +3156,8 @@ function renderConjectures() {
     const foot = element('div', '', 'conjecture-card-foot');
     const dt = rec.settledAt && Number.isFinite(timestamp(rec.settledAt)) ? (rec.live ? relative(rec.settledAt) : rec.settledAt.slice(0, 10)) : L('已归档', 'Archived');
     foot.append(
-      element('span', rec.live ? (isEn() ? `LIVE MERGED · ${dt}` : `LIVE 实时合入 · ${dt}`) : (isEn() ? `ARCHIVED · ${dt}` : `永久档案 · ${dt}`)),
-      element('span', rec.url ? L('查看证明 ↗', 'View Proof ↗') : L('已记录', 'Recorded'), 'work-arrow')
+      element('span', dt),
+      element('span', rec.url ? L('查看来源 ↗', 'View source ↗') : L('已记录', 'Recorded'), 'work-arrow')
     );
     card.append(head, titleEl, sub, foot);
     container.append(card);
@@ -3190,6 +3318,7 @@ async function refreshLive() {
     } catch {}
     observeTruthGrowth(data.truth_growth);
     state.arrivals = arrivals.slice(0, 8);
+    registerStationSignals(arrivals);
     if (arrivals.length) guideEvents?.collect(arrivals.map(guideActivity));
     if (state.seen.size > 1600) state.seen = new Set([...state.seen].slice(-1000));
     if (state.animated.size > 800) state.animated = new Set([...state.animated].slice(-400));
@@ -3239,8 +3368,8 @@ const holoWorld = {
 };
 
 const LAYER_PRESETS = {
-  mix:     { pitch:  0.23, dist: 26.2, lookY: 2.55, lookZ: -0.35, stationAlpha: 1.00, galaxyAlpha: 1.00, minPitch: -0.02, maxPitch: 0.78, tag: '混合 · 天地星阵', tagEn: 'MIX · 3-STRATA PANORAMA' },
-  station: { pitch:  0.29, dist: 22.0, lookY: 1.95, lookZ: -0.45, stationAlpha: 1.00, galaxyAlpha: 0.18, minPitch:  0.14, maxPitch: 0.78, tag: '空间站 · 阿卡西之眼与 24/7 活态环路', tagEn: 'STATION · AKASHA EYE & 24/7 ACTIVE LOOP' },
+  station: { pitch: .23, dist: 26.2, lookY: 2.55, lookZ: -.35, stationAlpha: 1, galaxyAlpha: 1, minPitch: -.02, maxPitch: .78, tag: '空间站', tagEn: 'STATION' },
+  ship: { pitch: .16, dist: 4.2, lookY: 2.5, lookZ: 0, stationAlpha: 0, galaxyAlpha: 1, minPitch: 0, maxPitch: .75, tag: '飞船', tagEn: 'SHIP' },
   galaxy:  { pitch:  0.34, dist: 27.4, lookY: 2.50, lookZ: -0.55, stationAlpha: 0.00, galaxyAlpha: 1.15, minPitch: -0.24, maxPitch: 0.78, tag: '星空 · 环绕真值星系', tagEn: 'COSMOS · ORBITAL TRUTH GALAXIES' }
 };
 
@@ -3386,12 +3515,44 @@ const CINEMA_SHOTS = [
 
 const cinemaDirector = {
   active: false,
-  startMs: 0
+  startMs: 0,
+  round: -1
 };
 
+function cruisePlan(round) {
+  const links = handoffSummary().filter(({from, to}) => Object.hasOwn(holoWorld, from) &&
+    Object.hasOwn(holoWorld, to) && from !== to && !holoWorld[from].eye && !holoWorld[to].eye);
+  const recent = (view()?.recent || []).map(a => a.department);
+  const order = id => recent.includes(id) ? recent.indexOf(id) : Infinity;
+  links.sort((a,b) => order(a.from) - order(b.from));
+  const link = links.length ? links[round % Math.min(links.length, 5)] : null;
+  const active = [...new Set(recent)].filter(id => Object.hasOwn(holoWorld,id) && !holoWorld[id].eye);
+  const from = link?.from || (active.length ? active[round % active.length] : 'research');
+  const to = link?.to || (from === 'verification' ? 'publication' : 'verification');
+  const deck = id => {
+    const p = holoWorld[id];
+    return { ...CINEMA_SHOTS[1], yaw: -.075*p.x, lookX: p.x*.90, lookY: 1.12,
+      lookZ:p.z, dist:12.4, pitch:.32, department:id };
+  };
+  const shots = [CINEMA_SHOTS[0], deck(from), deck(to)];
+  if (link) shots[2].relay = link;
+  if (from !== 'verification' && to !== 'verification') shots.push(CINEMA_SHOTS[2]);
+  const stars = truthGrowth.recentSprouts.filter(s => !s.preview && s.module && Number.isFinite(s.x));
+  const star = stars.length ? stars[round % Math.min(stars.length, 12)] : null;
+  if (star && holoCam.gl) {
+    const [lookX,lookY,lookZ] = holoCam.gl.mapSkyPoint(star.x/1000,star.y/1000,star.z/1000,star.cid);
+    shots.push({...CINEMA_SHOTS[4], lookX,lookY,lookZ, dist:12.5, pitch:.22, stationAlpha:.06, module:star.module});
+  }
+  shots.push(CINEMA_SHOTS[4]);
+  return shots;
+}
+
 function startCinemaDirector(now = performance.now()) {
+  if (state.layer === 'ship') return;
   if (state.quiet || reduced) return;
   skipIntroCinema();
+  if (truthGrowth.manualFocus) exitGalaxyMainView(now);
+  cinemaDirector.round = -1;
   cinemaDirector.active = true;
   cinemaDirector.startMs = now;
   $('#cinema-director-btn')?.setAttribute('aria-pressed', 'true');
@@ -3402,6 +3563,7 @@ function startCinemaDirector(now = performance.now()) {
 function stopCinemaDirector() {
   if (!cinemaDirector.active) return;
   cinemaDirector.active = false;
+  $('#cruise-caption').hidden = true;
   $('#cinema-director-btn')?.setAttribute('aria-pressed', 'false');
   updateHoverHint(state.hovered || state.selected);
 }
@@ -3495,15 +3657,23 @@ async function loadFullTruthAtlas() {
   if (truthAtlasFull.loaded || truthAtlasFull.loading || /jsdom/i.test(navigator.userAgent || '')) return;
   truthAtlasFull.loading = true;
   try {
-    const resp = await fetch('data/truth-atlas-full.v1.json', { cache: 'force-cache' });
+    const resp = await fetch('data/truth-atlas-full.v1.json', { cache: 'no-cache' });
     if (!resp.ok) return;
     const data = await resp.json();
-    if (data?.schema_version === 'trureturing-truth-atlas-full.v1' && Array.isArray(data.nodes)) {
+    if (data?.schema_version === 'trureturing-truth-atlas-full.v1' &&
+        data.layout_profile === 'atlas-branched-dag-v5' && data.truth_release_digest &&
+        Array.isArray(data.nodes) && data.nodes.length === data.counts?.truth_nodes * 5 &&
+        Array.isArray(data.edges) && data.edges.length === data.counts.rendered_edges * 2 &&
+        data.edges.every(i => Number.isInteger(i) && i >= 0 && i < data.counts.truth_nodes) &&
+        data.centers && [0,1,2,3,4,5,6].every(cid => {
+          const point = data.centers[cid];
+          return Array.isArray(point) && point.length === 3 && point.every(Number.isFinite);
+        }) && data.nodes.every(Number.isFinite)) {
       truthAtlasFull.data = data;
       truthAtlasFull.loaded = true;
     }
   } catch {
-    // Graceful fallback: 3,600-star ring nebula still renders cleanly
+    // The release-matched sample remains available when the atlas fails to load.
   } finally {
     truthAtlasFull.loading = false;
   }
@@ -3593,6 +3763,12 @@ function initLean4Human(data) {
   lean4human.key = `${data.synced_at}:${data.problems.length}`;
   lean4human.stars = null;
   lean4human.patrol = api.patrol(data);
+  lean4human.survey = { route: api.surveyRoute(data), nav: { at: 0, to: null, since: 0 }, lit: new Set() };
+  const fields = lean4human.survey.fields = new Map();
+  for (const [,status,cid] of data.problems) {
+    if (!fields.has(cid)) fields.set(cid, { settled: 0, open: 0 });
+    fields.get(cid)[status ? 'settled' : 'open']++;
+  }
   lean4human.crew = api.profiles(data);
   // A craft is launched for every discoverer this browser has not seen aboard yet. On a first
   // visit that is the latest one; `?preview=boarding` replays them all.
@@ -3648,7 +3824,25 @@ function frontierForEngine() {
 
 function frontierWorld(index) {
   const s = holoCam.gl.frontierStars?.[index];
+  const marker = state.layer === 'ship' && lean4human.survey?.markers?.get(index);
+  if (marker) return marker;
+  if (s && state.layer === 'ship' && surveyAtlasReady()) {
+    const center = surveyCenter(s[3]);
+    const old = skyCluster(s[3]);
+    // Ledger markers retain their relative offsets, independent of the DAG edges.
+    if (center && old) return [center[0]+s[0]-old.x, center[1]+s[1]-old.y, center[2]+s[2]-old.z];
+  }
   return s ? holoCam.gl.applyGather([s[0], s[1], s[2]], s[3]) : null;
+}
+
+function surveyAtlasReady() {
+  return truthAtlasFull.loaded && truthAtlasFull.data.truth_release_digest === truthNebula.release &&
+    truthAtlasFull.data.counts.truth_nodes === truthNebula.counts?.truth_nodes;
+}
+
+function surveyCenter(cid) {
+  const center = truthAtlasFull.data?.centers[cid];
+  return center && holoCam.gl.mapAtlasPoint(...center.map(v => v/1000));
 }
 
 const skyCluster = cid => holoCam.gl?.skyClusters?.find(c => c.cl.id === cid) || null;
@@ -3668,10 +3862,12 @@ function vesselStation(target, mesh, scale) {
   const star = frontierWorld(target.index);
   if (!star) return null;
   const sc = skyCluster(target.cid);
-  const centre = sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
+  const centre = state.layer === 'ship' && surveyAtlasReady() ? surveyCenter(target.cid)
+    : sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
   const flat = unit3([star[0] - centre[0], 0, star[2] - centre[2]]);
   const out = unit3([flat[0] * 0.38, 1, flat[2] * 0.38]);
   const gap = mesh.nose * scale + 1.25;
+  if (state.layer === 'ship' && target.part) return { star, pos:[star[0],star[1]+gap+.55,star[2]] };
   return { star, pos: star.map((v, i) => v + out[i] * gap) };
 }
 
@@ -3683,20 +3879,23 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   if (!api || !gl || !lean4human.patrol.length || !gl.frontierStars?.length) return null;
   const mesh = gl.setVesselCrew(crew, lean4human.docked);
   if (!mesh) return null;
-  const want = galaxyFocused || holoCam.fullAtlasAlpha > 0.35 ? 0 : clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
+  const tracking = state.layer === 'ship';
+  const want = tracking ? 1 : galaxyFocused || holoCam.fullAtlasAlpha > 0.35 ? 0 : clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
   lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
   const scale = api.vesselScale(crew);
   const still = state.quiet || reduced;
   const pace = api.tempo(crew);
-  const dwellMs = 9000 / pace, moveMs = 5200 / pace;
-  const count = lean4human.patrol.length;
-  const nav = lean4human.nav;
-  const station = i => vesselStation(lean4human.patrol[i], mesh, scale);
+  const route = tracking ? lean4human.survey.route : lean4human.patrol;
+  const dwellMs = tracking ? 8400 : 9000 / pace, moveMs = tracking ? 3100 : 5200 / pace;
+  const count = route.length;
+  const nav = tracking ? lean4human.survey.nav : lean4human.nav;
+  const station = i => vesselStation(route[i], mesh, scale);
   // A stop the visitor can see: clear of the top bar, the bottom deck, the right-hand panels,
   // the Akasha Eye and, while a discoverer is picked, the card docked on the left.
   const eye = holoWorld.direction && gl.project(holoWorld.direction.x, holoWorld.direction.y, holoWorld.direction.z);
   const minX = lean4human.picked != null ? 470 : 110;
   const inView = i => {
+    if (tracking) return true;
     const s = station(i);
     if (!s) return false;
     const a = gl.project(s.pos[0], s.pos[1], s.pos[2]), b = gl.project(s.star[0], s.star[1], s.star[2]);
@@ -3731,10 +3930,20 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   pos[1] += arc * 0.7 + (still ? 0 : Math.sin(nowMs / 1700) * 0.05);
   // Nose on the proposition while holding, along the flight path in transit.
   const aim = a.star.map((v, i) => v + (b.star[i] - v) * e);
+  const hold = holding ? (still ? 0.5 : (nowMs - nav.since) / dwellMs) : 0;
+  if (tracking && holding && route[nav.at].part) {
+    const first = station(nav.at - route[nav.at].part + 1);
+    const second = station(nav.at - route[nav.at].part + 2);
+    const lean = Math.sin(Math.PI*hold);
+    for (let i=0;i<3;i++) {
+      const advance = (second.star[i]-first.star[i])*lean;
+      pos[i] += advance*.115;
+      aim[i] += advance*.36;
+    }
+  }
   const toStar = unit3(aim.map((v, i) => v - pos[i]));
   const course = unit3(b.pos.map((v, i) => v - a.pos[i]));
   const dir = unit3(toStar.map((v, i) => v * (1 - arc * 0.85) + course[i] * arc * 0.85));
-  const hold = holding ? (still ? 0.5 : (nowMs - nav.since) / dwellMs) : 0;
   const beam = holding ? growthEase(hold / 0.1) * (1 - growthEase((hold - 0.93) / 0.07)) : 0;
   // The honeycomb turns slowly about its heading, the lattice's threefold axis. The lamp is kept
   // on that axis, so it looks straight along the heading at the proposition.
@@ -3746,10 +3955,11 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   const onScreen = gl.project(pos[0], pos[1], pos[2]);
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
-    pos, dir, scale, roll, lamp, alpha: lean4human.alpha * clear,
+    pos, dir, scale, roll, lamp, alpha: tracking ? 1 : lean4human.alpha * clear,
+    departure: tracking && !holding ? a.pos : null,
     dock: gl.aimPoint(pos, dir, roll, scale, mesh.dock),
-    sky: lean4human.alpha, stern: mesh.stern, holding, beam, still,
-    target: lean4human.patrol[holding ? nav.at : nav.to],
+    sky: tracking ? 1 : lean4human.alpha, stern: mesh.stern, holding, hold, beam, still, transit: e,
+    target: route[holding ? nav.at : nav.to],
     star: holding ? a.star : b.star
   };
 }
@@ -3790,11 +4000,16 @@ function stepLaunch(nowMs, pose) {
   };
 }
 
+function frontierVerdict(status) {
+  if (!status) return L('○ 待证', '○ OPEN');
+  return status === 2 ? L('✕ 已否证', '✕ DISPROVED') : L('✓ 已证', '✓ PROVED');
+}
+
 function frontierTargetLines(target) {
   const who = lean4human.crew[target.who];
   const title = target.title.length > 46 ? `${target.title.slice(0, 45)}…` : target.title;
   if (target.status) {
-    const verdict = target.status === 2 ? L('✕ 已否证', '✕ DISPROVED') : L('✓ 已证', '✓ PROVED');
+    const verdict = frontierVerdict(target.status);
     const day = target.at ? target.at.slice(5, 16).replace('T', ' ') : '';
     return [`${verdict}${who ? ` · @${who.login}` : ''}${day ? ` · ${day} UTC` : ''}`, title];
   }
@@ -4395,6 +4610,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
       const rail = L('内核检验通过 → 发射', 'KERNEL PASS → LAUNCH');
       const mx = gate.x + (pad.x - gate.x) * 0.2 + 12, my = gate.y + (pad.y - gate.y) * 0.2;
+      if (w <= 700) ctx.globalAlpha = 0;
       ctx.strokeText(rail, mx, my);
       ctx.fillStyle = rgba(gold, 0.85);
       ctx.fillText(rail, mx, my);
@@ -4416,13 +4632,14 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
       ctx.lineWidth = 2.8;
       ctx.font = '700 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-      const cap = L('LEAN4HUMAN 发射塔', 'LEAN4HUMAN LAUNCH TOWER');
+      const cap = w <= 700 ? L('发射塔', 'LAUNCH') : L('LEAN4HUMAN 发射塔', 'LEAN4HUMAN LAUNCH TOWER');
       ctx.strokeText(cap, cx, cy);
       ctx.fillStyle = rgba(gold, 0.95);
       ctx.fillText(cap, cx, cy);
       ctx.font = '500 8.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
       ctx.lineWidth = 2.6;
       const next = L(`第 ${lean4human.crew.length + 1} 号泊位 · 待发`, `BERTH #${lean4human.crew.length + 1} · STANDING BY`);
+      if (w <= 700) ctx.globalAlpha = 0;
       ctx.strokeText(next, cx, cy + 12);
       ctx.fillStyle = rgba(cyan, 0.9);
       ctx.fillText(next, cx, cy + 12);
@@ -5433,7 +5650,7 @@ function exitGalaxyMainView(now = performance.now()) {
     truthGrowth.manualFocus.closing = true;
     truthGrowth.manualFocus.closeStart = now;
   }
-  const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.mix;
+  const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
   holoCam.targetDist = lp.dist;
   updateGalaxyBackBar();
   updateHoverHint(state.hovered || state.selected);
@@ -5722,16 +5939,16 @@ function renderGalaxyNodeCard(info, x, y, bounds) {
 }
 
 function lanternConjectureInfo(rec) {
-  const isRef = rec.verdict === 'refuted';
+  const isRef = rec.verdict !== 'proved';
   return {
-    badge: isRef ? tr('lantern_badge_refuted', '✦ 猜想提灯 · 反驳 / 障碍') : tr('lantern_badge_proved', '✦ 猜想提灯 · 已证明'),
+    badge: L('✦ 猜想提灯 · ', '✦ Conjecture Lantern · ') + verdictLabel(rec),
     isNew: !isRef,
     title: rec.title || L('已归档猜想成果', 'Settled Conjecture'),
     module: '',
     summary: rec.summary || L('已通过 Lean 形式验证或反例证伪的永久归档成果。', 'Archived conjecture formally verified or refuted in Lean 4.'),
     meta: [rec.area || L('数学研究', 'Math Research'), rec.evidenceKind || L('Lean 归档', 'Lean Archive'), rec.settledAt ? relative(rec.settledAt) : ''].filter(Boolean),
     href: rec.url || '',
-    linkLabel: tr('lantern_read_btn', '在内置浏览器阅读证明 ↗'),
+    linkLabel: L('查看来源 ↗', 'View source ↗'),
     canTrace: false
   };
 }
@@ -5743,7 +5960,7 @@ function openLanternConjectureCard(lantern) {
   galaxyDetail.selectedKey = null;
   galaxyDetail.selectedNode = null;
   galaxyDetail.tracePath = null;
-  const isRef = rec.verdict === 'refuted';
+  const isRef = rec.verdict !== 'proved';
   const bounds = galaxyDetail.bounds || { left: 16, top: 116, right: window.innerWidth - 310, bottom: window.innerHeight - 80 };
   renderGalaxyNodeCard(lanternConjectureInfo(rec), lantern.x, lantern.y, bounds);
   sciFiAudio.playGalaxy();
@@ -7054,8 +7271,22 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
       // Gentle traveling dependency light-mote along each real inter-galaxy arc in 星系 mode
       if (!quiet && pts.length > 2) {
         const f = (tEff * (0.14 + (i % 3) * 0.03) + i * 0.23) % 1;
-        const idxF = Math.min(pts.length - 1, Math.floor(f * (pts.length - 1)));
-        const mp = pts[idxF];
+        const sample = u => {
+          const pos = u * (pts.length - 1);
+          const idx = Math.min(pts.length - 2, Math.floor(pos));
+          return pts[idx].map((v,k) => v + (pts[idx+1][k] - v)*(pos-idx));
+        };
+        const mp = sample(f);
+        const tail = sample(Math.max(0,f-.09));
+        const trail = ctx.createLinearGradient(...tail,...mp);
+        trail.addColorStop(0,rgba(a.col,0));
+        trail.addColorStop(1,rgba(b.col,Math.min(.8,alpha*2.5)));
+        ctx.strokeStyle = trail;
+        ctx.beginPath();
+        ctx.moveTo(...tail);
+        ctx.lineTo(...sample(Math.max(0, f-.045)));
+        ctx.lineTo(...mp);
+        ctx.stroke();
         ctx.fillStyle = isLight ? rgba(a.col, 0.85) : rgba([238, 248, 255], Math.min(0.48, alpha * 1.8));
         ctx.beginPath();
         ctx.arc(mp[0], mp[1], 1.4 + strength * 0.7, 0, Math.PI * 2);
@@ -7622,15 +7853,13 @@ function xpPlanFor(a) {
   if (a.kind === 'contribution' && a.status === 'merged') {
     if (a.department === 'publication') return { tier: 3, fx: 'paper', label: L('论文跃迁', 'Paper Shipped') };
     if (a.department === 'outreach') return { tier: 3, fx: 'outreach', label: isEn() ? `${outreachScholarCount()} Scholars Sync` : `${outreachScholarCount()} 位学者同步` };
-    if (isSettledMathRecord(a)) {
-      const refuted = classifyConjectureVerdict(text) === 'refuted';
-      return { tier: 3, fx: 'rocket', label: refuted ? L('猜想反驳', 'Conjecture Refuted') : L('猜想证明', 'Conjecture Proved'), galaxyCid: matchGalaxyCidForText(text) };
+    if (isMathUpdate(a)) {
+      return { tier: 3, fx: 'rocket', label: L('研究提交已合并', 'Research PR merged'), galaxyCid: matchGalaxyCidForText(text) };
     }
     return { tier: 3, fx: 'routine', label: L('成果合入', 'PR Merged') };
   }
-  if (a.kind === 'task' && a.status === 'closed' && isSettledMathRecord(a)) {
-    const refuted = classifyConjectureVerdict(text) === 'refuted';
-    return { tier: 3, fx: 'rocket', label: refuted ? L('猜想反驳', 'Conjecture Refuted') : L('猜想解决', 'Conjecture Settled'), galaxyCid: matchGalaxyCidForText(text) };
+  if (a.kind === 'task' && a.status === 'closed' && isMathUpdate(a)) {
+    return { tier: 3, fx: 'rocket', label: L('研究课题已关闭', 'Research issue closed'), galaxyCid: matchGalaxyCidForText(text) };
   }
   if (a.kind === 'automation') {
     if (a.status === 'failed') return { tier: -1, fx: 'fail', label: L('检验未通过', 'Check Failed') };
@@ -8496,9 +8725,58 @@ function buildSciFiLogPool() {
 
 const logTag = tag => isEn() ? tag : ({VERIFY:'核验',CODEX:'书稿',PAPER:'论文',FORGE:'工具',PROOF:'证明',AUDIT:'评审',BRIDGE:'桥梁',COLLAB:'合作',ARCH:'指引',INTEL:'动态',RELAY:'接力',HUB:'枢纽',BOOT:'接入',IDLE:'待命',LIVE:'实时'}[tag] || tag);
 
+const stationSignals = new Map();
+const observedActivity = new Map();
+
+function registerStationSignals(arrivals) {
+  if (state.quiet || reduced) return;
+  for (const a of arrivals) {
+    if (!Object.hasOwn(holoWorld, a.department)) continue;
+    const color = a.status === 'failed' ? [1,.52,.09]
+      : a.status === 'succeeded' ? [.14,1,.68]
+      : a.kind === 'task' ? [1,.8,.4] : holoWorld[a.department].hex.map(c => c/255);
+    const old = stationSignals.get(a.department);
+    if (!old || old.at <= timestamp(a.at)) {
+      stationSignals.set(a.department, {color, at: timestamp(a.at), start: performance.now()});
+    }
+  }
+}
+
+function updateDispatchHistory(now = Date.now()) {
+  const host = $('#dispatch-history');
+  if (!host || !view()) return;
+  const bins = Array(30).fill(0);
+  let checks = 0;
+  for (const a of view().recent || []) {
+    const t = timestamp(a.at);
+    if (Number.isFinite(t) && t <= now && t > now - 3600000)
+      observedActivity.set(eventKey(a), {t, verified: a.kind === 'automation' && a.department === 'verification' && a.status === 'succeeded'});
+  }
+  for (const [key, item] of observedActivity) {
+    const age = now - item.t;
+    if (age >= 3600000 || age < 0) { observedActivity.delete(key); continue; }
+    bins[29 - Math.floor(age / 120000)]++;
+    if (item.verified) checks++;
+  }
+  const total = observedActivity.size;
+  host.title = L(`近 60 分钟观测到 ${total} 条事件，其中 ${checks} 条验证成功记录。每格 2 分钟。`,
+    `${total} events observed in 60 minutes, including ${checks} successful verification records. Two minutes per bar.`);
+  host.setAttribute('aria-label', host.title);
+  host.firstElementChild.textContent = '60m · ' + total;
+  const max = Math.max(1,...bins);
+  host.lastElementChild.replaceChildren(...bins.map(n => {
+    const bar = element('i','');
+    bar.style.height = (n ? 2 + 13 * Math.sqrt(n/max) : 1) + 'px';
+    bar.style.opacity = n ? '1' : '.3';
+    return bar;
+  }));
+}
+
 function sciFiLogRow(entry, fresh, clock) {
   const row = element('button', '', `scifi-log-line is-${entry.tone || 'cyan'}${fresh ? ' is-fresh' : ''}`);
   row.type = 'button';
+  if (Object.hasOwn(holoWorld,entry.deptId)) row.style.setProperty('--dispatch', 'rgb(' + holoWorld[entry.deptId].hex.join(',') + ')');
+  row.title = entry.text;
   row.append(
     element('span', clock, 'log-ts'),
     element('span', logTag(entry.tag), 'log-tag'),
@@ -8592,6 +8870,7 @@ function renderLatestSciFiLog() {
   if (!container || !view()) return;
   // The scrollback records every observation, including those seen while rolling.
   const added = collectSciFiLogHistory();
+  updateDispatchHistory();
   const announce = scifiLog.primed;
   scifiLog.primed = true;
   if (announce && added.size) announceMatrixArrivals(added);
@@ -8653,7 +8932,7 @@ function updateLogBadge() {
     text = reduced ? L('轮播 · 系统已减少动态', 'CYCLE · REDUCED MOTION')
       : state.quiet ? L('轮播 · 静看中暂停', 'CYCLE · CALM PAUSED')
         : scifiLog.hoverPaused ? L('轮播 · 悬停暂停', 'CYCLE · HOVER PAUSED')
-          : L('HIGH-DENSITY INTEL · 轮播', 'HIGH-DENSITY INTEL · CYCLE');
+          : L('轮播', 'Cycle');
   }
   if (badge.textContent !== text) badge.textContent = text;
 }
@@ -8867,6 +9146,546 @@ function placeStationLabels(labels, bounds) {
   }
 }
 
+function surveyStatus(message) {
+  $('#survey-route').hidden = true;
+  $('#survey-field').textContent = '';
+  $('#survey-result').textContent = '';
+  $('#survey-context').textContent = '';
+  $('#survey-crew').textContent = '';
+  $('#survey-crew').removeAttribute('href');
+  const stage = $('#survey-stage');
+  if (stage.textContent !== message) stage.textContent = message;
+  const link = $('#survey-module');
+  if (link.textContent) {
+    delete link.dataset.phase;
+    link.textContent = '';
+    link.removeAttribute('href');
+    link.removeAttribute('title');
+  }
+  $('#survey-progress').hidden = true;
+}
+
+function fieldBearing(cid) {
+  const center = surveyAtlasReady() && surveyCenter(cid);
+  return center ? Math.atan2(center[0], 9 + center[2]) : skyCluster(cid)?.faceYaw ?? 0;
+}
+
+// These are ledger waypoints in the field's local frame. They do not move DAG nodes.
+function placeSurveyStops(survey, aspect) {
+  const key = [surveyAtlasReady(),aspect].join('/');
+  if (key === survey.markerKey) return;
+  survey.markerKey = key;
+  survey.markers = new Map();
+  for (const item of survey.route) {
+    if (!item.stop) continue;
+    const cluster = skyCluster(item.cid);
+    const center = surveyAtlasReady() ? surveyCenter(item.cid) : cluster && [cluster.x,cluster.y,cluster.z];
+    if (!center) continue;
+    const yaw = fieldBearing(item.cid);
+    const offset = (item.part===1 ? -1 : 1) * Math.min(2.8,aspect*2.28);
+    const point = new StationCurves.Vector3(...center);
+    point.addScaledVector(new StationCurves.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),offset);
+    point.addScaledVector(new StationCurves.Vector3(Math.sin(yaw),-.12,Math.cos(yaw)), -offset*.39);
+    survey.markers.set(item.index,point.toArray());
+  }
+}
+
+const surveySelect = $('#survey-select');
+surveySelect.addEventListener('change', () => {
+  const survey = lean4human.survey;
+  const at = Number(surveySelect.value);
+  if (survey?.route[at]?.part !== 1) return;
+  survey.nav = { at, to:null, since:performance.now() };
+  survey.lit.delete(survey.route[at].index);
+});
+
+function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
+  const {target,hold,holding,beam,transit} = pose;
+  const start = survey.nav.at - survey.route[survey.nav.at].part + 1;
+  const origin = survey.markers.get(survey.route[start].index);
+  const other = survey.markers.get(survey.route[start+1].index);
+  const a = new StationCurves.Vector3(...origin);
+  const forward = new StationCurves.Vector3(...other).sub(a);
+  const reach = forward.length();
+  forward.normalize();
+  const side = forward.clone().cross(new StationCurves.Vector3(0,1,0)).normalize();
+  const progress = holding ? clamp01(hold/.96) : transit;
+  const radius = reach * (!holding ? .78+.17*progress :
+    target.part===1 ? .16+.62*progress : .95+.34*progress);
+  const fade = holding ? 1 : 1-.36*Math.sin(Math.PI*transit);
+  const lamp = gl.project(...pose.lamp);
+  let count = 0;
+  ctx.save();
+  if (!light) ctx.globalCompositeOperation='lighter';
+  ctx.strokeStyle=ctx.fillStyle=ice;
+  if (surveyAtlasReady()) {
+    const atlas=truthAtlasFull.data;
+    if (survey.scan?.origin !== origin || survey.scan.atlas !== atlas) {
+      survey.scan = {origin,atlas,...frontierApi().surveySweep(atlas,origin,reach*1.29,(...p)=>gl.mapAtlasPoint(...p))};
+    }
+    const {nodes,edges} = survey.scan;
+    // Draw newly reached stars most strongly, preserving a quieter trail behind the front.
+    const hot = [];
+    const density = Math.min(1, Math.sqrt(1200 / Math.max(1,nodes.length)));
+    for (const node of nodes) {
+      if (node.distance>radius) break;
+      count++;
+      const p = node.p = gl.project(...node.xyz);
+      if (!p || p.x<0 || p.x>gl.cssW || p.y<0 || p.y>gl.cssH) continue;
+      const heat = Math.max(0,1-(radius-node.distance)/.56);
+      const r = (small ? .6 : 1) * (.95+Math.min(1,node.degree*.13)+heat*1.4);
+      ctx.globalAlpha=fade*density*(.28+.59*heat);
+      ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();
+      if (heat>.3 && node.degree>=3 && hot.length<18) hot.push(p);
+    }
+    ctx.lineWidth=small ? .7 : 1;
+    for (const e of edges) {
+      if (e.distance>radius) break;
+      const from=e.a.p, to=e.b.p;
+      if (!from || !to) continue;
+      const heat=Math.max(0,1-(radius-e.distance)/.62);
+      ctx.globalAlpha=fade*density*(.15+.48*heat);
+      ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();
+    }
+    ctx.globalAlpha=fade*.65;
+    for (const p of hot) {
+      const size=small?3.5:6;
+      ctx.fillRect(p.x-size,p.y-.55,2*size,1.1);
+      ctx.fillRect(p.x-.55,p.y-size,1.1,2*size);
+    }
+  }
+  // A widening sector on the flight plane. Its crest and the atlas share a world-space radius.
+  const project=(angle,r)=>{
+    const x=Math.cos(angle)*r, z=Math.sin(angle)*r;
+    return gl.project(a.x+x*forward.x+z*side.x,a.y+x*forward.y+z*side.y,a.z+x*forward.z+z*side.z);
+  };
+  const arc=(r,left,right,alpha,width)=>{
+    if (r<=0) return;
+    ctx.globalAlpha=alpha*fade;
+    ctx.lineWidth=width;
+    ctx.beginPath();
+    for(let i=0;i<=56;i++){
+      const p=project(left+(right-left)*i/56,r);
+      if(p)ctx.lineTo(p.x,p.y);
+    }
+    ctx.stroke();
+  };
+  const span=.98;
+  for(let i=1;i<=4;i++) arc(reach*i/4,-span,span,.12,.85);
+  arc(radius,-span,span,.6,1.3);
+  arc(radius-.065,-span,span,.28,1);
+  for(let j=0;j<16;j++)arc(radius-j*.024,-span,span,.053*(1-j/16),3);
+  for(let j=-24;j<=24;j++){
+    const angle=span*j/24;
+    const p=project(angle,radius), q=project(angle,radius+(j%4===0 ? .12 : .055));
+    if (!p || !q) continue;
+    ctx.lineWidth=1;
+    ctx.globalAlpha=fade*(j%4===0 ? .85 : .42);
+    ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+  }
+  if (lamp && holding) {
+    const angle=.62*Math.sin(time*1.85);
+    const tip=project(angle,radius);
+    if (tip) {
+      const g=ctx.createLinearGradient(lamp.x,lamp.y,tip.x,tip.y);
+      g.addColorStop(0,ice+'99');g.addColorStop(.45,ice+'25');g.addColorStop(1,ice+'08');
+      ctx.fillStyle=g;
+      ctx.globalAlpha=beam;
+      ctx.beginPath();ctx.moveTo(lamp.x,lamp.y);
+      for(let i=-18;i<=18;i++){
+        const p=project(angle+i*.018,radius);
+        if(p)ctx.lineTo(p.x,p.y);
+      }
+      ctx.closePath();ctx.fill();
+      ctx.shadowColor=ice;ctx.shadowBlur=9;
+      arc(radius,angle-.19,angle+.19,.88*beam,2);
+      for (const offset of [-.32,0,.32]) {
+        const p=project(angle+offset,radius);
+        if (!p) continue;
+        ctx.globalAlpha=beam*(offset ? .23 : .9);
+        ctx.lineWidth=offset ? .9 : 1.6;
+        ctx.beginPath();ctx.moveTo(lamp.x,lamp.y);ctx.lineTo(p.x,p.y);ctx.stroke();
+      }
+      ctx.fillStyle=ice;
+      ctx.globalAlpha=beam;
+      for(const p of [lamp,tip]){
+        ctx.beginPath();ctx.arc(p.x,p.y,small?2.6:4,0,Math.PI*2);ctx.fill();
+        ctx.fillRect(p.x-12,p.y-.65,24,1.3);
+      }
+    }
+  }
+  ctx.restore();
+  return count;
+}
+
+// Place both links together so they remain selectable even when the stars align.
+function layoutSurveyLinks(box, title, links, points, width, h, gap, ctx, colors) {
+  const frame = box.getBoundingClientRect();
+  const details = $('#survey').getBoundingClientRect();
+  const top = title.getBoundingClientRect().bottom - frame.top + 6;
+  const bottom = details.height ? details.bottom - frame.top : h;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const choices = links.map((link, i) => {
+    const {width:w, height} = link.getBoundingClientRect();
+    const p = points[i];
+    const candidate = (x, y, cost) => {
+      const left = clamp(x-w/2, 6, width-w-6);
+      const right = left+w;
+      const limit = details.height && left < details.right-frame.left+6 ? details.top-frame.top : bottom;
+      const y0 = clamp(y, top, limit-height-6);
+      const y1 = y0+height;
+      const distance = q => Math.hypot(q.x-clamp(q.x,left,right),q.y-clamp(q.y,y0,y1));
+      const coversStar = points.some(q => distance(q) < gap*.8);
+      return {left,right,y0,y1,cost:cost + Math.abs(y-y0) + Math.abs(x-left-w/2) + (coversStar ? 1000 : 0)};
+    };
+    return [
+      candidate(p.x,p.y+gap,0),
+      candidate(p.x-gap-w/2,p.y-height/2,12),
+      candidate(p.x+gap+w/2,p.y-height/2,12),
+      candidate(p.x,p.y-gap-height,18),
+      candidate(6+w/2,p.y-height/2,50),
+      candidate(width-6-w/2,p.y-height/2,50)
+    ];
+  });
+  let best, score = Infinity;
+  for (const a of choices[0]) for (const b of choices[1]) {
+    if (a.right+6>b.left && b.right+6>a.left && a.y1+6>b.y0 && b.y1+6>a.y0) continue;
+    if (a.cost+b.cost < score) {
+      best = [a,b];
+      score = a.cost+b.cost;
+    }
+  }
+  ctx.save();
+  ctx.globalAlpha = .65;
+  ctx.lineWidth = 1;
+  links.forEach((link,i) => {
+    const p = points[i];
+    const {left,right,y0,y1} = best?.[i] ?? choices[i][0];
+    link.style.left = (left+right)/2+'px';
+    link.style.top = y0+'px';
+    if (Math.abs(y0-p.y-gap)<1 && p.x>=left && p.x<=right) return;
+    ctx.strokeStyle = colors[i];
+    ctx.beginPath();
+    ctx.moveTo(p.x,p.y);
+    ctx.lineTo(clamp(p.x,left,right),clamp(p.y,y0,y1));
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pose) {
+  const box = $('#survey-route');
+  const target = survey.route[current];
+  const start = current - target.part + 1;
+  const stops = survey.route.slice(start, start+2);
+  if (!target.part) { box.hidden = true; return; }
+  const points = stops.map(stop => gl.project(...survey.markers.get(stop.index)));
+  if (points.some(p=>!p)) { box.hidden = true; return; }
+  const [a,b] = points;
+  const small = width < 680;
+  box.hidden = false;
+  const title = $('#survey-topic');
+  if (survey.lang !== curLang()) {
+    survey.lang = curLang();
+    surveySelect.setAttribute('aria-label', L('选择研究航线','Research route'));
+    surveySelect.replaceChildren();
+    survey.route.forEach((entry,i) => {
+      if (entry.part !== 1) return;
+      const n = String(i/2+1).padStart(2,'0');
+      surveySelect.add(new Option(n+' // '+entry.theme[curLang()], String(i)));
+    });
+  }
+  if (surveySelect.value !== String(start)) surveySelect.value=String(start);
+  const action = title.querySelector('small');
+  const stopName = L(...target.stop);
+  const verb = survey.nav.to != null ? L('正在飞往','Approaching')
+    : !target.status ? L('探索开放问题','Exploring')
+    : survey.lit.has(target.index) ? L('已点亮','Lit')
+    : L('回放发现','Replaying');
+  const gold = themeIdx===2 ? '#985909' : '#ffd17e';
+  const blue = themeIdx===2 ? '#126581' : themeIdx===1 ? '#8aff99' : '#75e5ff';
+  const count = drawSurveySweep(ctx,gl,survey,pose,time,small,blue,themeIdx===2);
+  const detail = pose.holding && surveyAtlasReady() ? L('星图扫描 '+count+' 节点','Scanning · '+count+' nodes') : '';
+  const caption = [verb,(!small || !detail) && stopName,detail].filter(Boolean).join(' · ');
+  if (action.textContent !== caption) action.textContent = caption;
+  title.style.left = width/2+'px';
+  title.style.top = (small ? 52 : Math.max(125,h*.15))+'px';
+  ctx.save();
+  const lit = survey.lit.has(stops[0].index);
+  const stroke = ctx.createLinearGradient(a.x,a.y,b.x,b.y);
+  stroke.addColorStop(0,lit ? gold : blue);
+  stroke.addColorStop(1,blue);
+  const arc = small ? 17 : 40;
+  const along = t => [a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t-4*t*(1-t)*arc];
+  ctx.strokeStyle=stroke;
+  ctx.lineWidth=1.6;
+  ctx.globalAlpha=.76;
+  ctx.setLineDash([5,6]);
+  ctx.beginPath();ctx.moveTo(...along(.06));
+  for(let i=7;i<=94;i++)ctx.lineTo(...along(i/100));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha=1;
+  const [x,y]=along(.5);
+  ctx.strokeStyle=blue;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(Math.atan2(b.y-a.y,b.x-a.x));
+  for(const dx of [-5,1]){
+    ctx.beginPath();ctx.moveTo(dx,-4);ctx.lineTo(dx+4,0);ctx.lineTo(dx,4);ctx.stroke();
+  }
+  ctx.restore();
+  if (time) {
+    const [mx,my]=along(.07+.86*((time*.32)%1));
+    if(Math.abs(mx-x)>10) {
+      ctx.save();
+      ctx.shadowColor=blue;ctx.shadowBlur=8;
+      ctx.fillStyle=stroke;ctx.beginPath();ctx.arc(mx,my,2.6,0,Math.PI*2);ctx.fill();
+      ctx.restore();
+    }
+  }
+  const links = [...box.querySelectorAll('a')];
+  links.forEach((link,i)=>{
+    const stop=stops[i], p=points[i];
+    const done=survey.lit.has(stop.index);
+    const active = current === start+i;
+    if (link.dataset.current !== String(active)) link.dataset.current=String(active);
+    const who=lean4human.crew[stop.who]?.login;
+    const verdict=done ? [frontierVerdict(stop.status),who && '@'+who].filter(Boolean).join(' · ')
+      : stop.status ? L('成果回放','Discovery replay') : L('○ 开放问题','○ Open problem');
+    const shortLabel = small && isEn();
+    if (link.dataset.id!==stop.id || link.dataset.lang!==curLang() || link.dataset.short!==String(shortLabel)) {
+      link.dataset.short=String(shortLabel);
+      link.dataset.id=stop.id;
+      link.dataset.lang=curLang();
+      link.href=frontierApi().problemUrl(curLang(),stop.id);
+      link.title=isEn()?stop.title:stop.question;
+      link.querySelector('strong').textContent=shortLabel ? stop.stop[1].split(' · ')[0] : L(...stop.stop);
+      link.querySelector('strong').dataset.code='0'+stop.part;
+    }
+    if (link.querySelector('span').textContent!==verdict) {
+      link.querySelector('span').textContent=verdict;
+      link.dataset.lit=String(done);
+    }
+    ctx.strokeStyle=done?gold:blue;
+    ctx.save();
+    const range=small?22:38;
+    ctx.globalAlpha = active ? .83 : .48;
+    ctx.lineWidth=1;
+    for(let j=0;j<4;j++){
+      const t=j*Math.PI/2+time*.17;
+      ctx.beginPath();ctx.arc(p.x,p.y,range,t,t+.75);ctx.stroke();
+    }
+    ctx.globalAlpha=.35;
+    ctx.beginPath();ctx.ellipse(p.x,p.y,range*1.72,range*.48,-.16,0,Math.PI*2);ctx.stroke();
+    ctx.restore();
+    ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.arc(p.x,p.y,done?9:6,0,2*Math.PI);ctx.stroke();
+  });
+  layoutSurveyLinks(box,title,links,points,width,h,small?20:42,ctx,[lit?gold:blue,blue]);
+  ctx.restore();
+}
+
+// Keep the observer's orbit relative to the moving research field.
+const shipView = { yaw:0, pitch:0, zoom:1, pointers:new Map() };
+function zoomShip(factor) {
+  shipView.zoom = Math.max(.8, Math.min(1.85, shipView.zoom * factor));
+}
+
+function drawSurveyWake(ctx,gl,pose,ice) {
+  const from=gl.project(...pose.departure);
+  const end=gl.project(...pose.pos);
+  if (!from || !end) return;
+  const dx=end.x-from.x, dy=end.y-from.y;
+  const distance=Math.hypot(dx,dy);
+  const radius=pose.stern*pose.scale*end.s;
+  const length=Math.min(distance-radius*.43,radius*3.4);
+  if (length<3) return;
+  ctx.save();
+  ctx.translate(end.x,end.y);
+  ctx.rotate(Math.atan2(dy,dx));
+  ctx.translate(-radius*.43,0);
+  const glow=ctx.createLinearGradient(-length,0,0,0);
+  glow.addColorStop(0,ice+'00');
+  glow.addColorStop(.72,ice+'70');
+  glow.addColorStop(1,ice);
+  ctx.strokeStyle=glow;
+  ctx.shadowColor=ice;
+  ctx.shadowBlur=7;
+  ctx.globalAlpha=Math.sin(Math.PI*pose.transit);
+  for (const offset of [-1,0,1]) {
+    const y=offset*radius*.16;
+    ctx.lineWidth=offset ? 1 : 2.5;
+    ctx.beginPath();ctx.moveTo(-length,y*.28);ctx.quadraticCurveTo(-length*.38,y*.62,0,y);ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
+  gl.setGather([]);
+  const panel = $('#scifi-log-wall').getBoundingClientRect();
+  const width = w > 980 && panel.left > w*.45 && !$('#research-room').classList.contains('is-hud-zen') ? panel.left-12 : w;
+  const survey = lean4human.survey;
+  if (survey) placeSurveyStops(survey,width/h);
+  const pose = stepVessel(nowMs, stepDt, false, w, h, w);
+  holoCam.vesselPose = pose;
+  if (!pose) {
+    surveyStatus(lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
+      : L('Lean4Human 巡航数据不可用', 'Lean4Human patrol unavailable'));
+    return;
+  }
+  const craft = stepLaunch(nowMs, pose);
+  holoCam.vesselCraft = craft;
+  const time = pose.still ? 0 : nowMs / 1000;
+  const radius = pose.stern * pose.scale;
+  const aim = new StationCurves.Vector3(...pose.pos);
+  const originItem = survey.route[survey.nav.at];
+  const origin = fieldBearing(originItem.cid);
+  const turn = fieldBearing(pose.target.cid) - origin;
+  const yaw = origin + Math.atan2(Math.sin(turn), Math.cos(turn)) * pose.transit + .14*Math.sin(time*.16) + shipView.yaw;
+  const crossing = originItem.theme !== pose.target.theme;
+  const transit = crossing ? Math.sin(Math.PI * pose.transit) : 0;
+  const mid = item => {
+    const start = survey.route.indexOf(item) - item.part + 1;
+    const points = survey.route.slice(start,start+2).map(p=>survey.markers.get(p.index));
+    return new StationCurves.Vector3(...points[0]).lerp(new StationCurves.Vector3(...points[1]),.5);
+  };
+  if (pose.target.part) {
+    aim.copy(mid(originItem)).lerp(mid(pose.target),pose.transit);
+    aim.y += (w <= 700 ? .56 : .84) + .45*Math.sin(Math.PI*pose.transit);
+  } else aim.y -= 1.31;
+  const distance = (w/h < 1.05 ? 9.5 : 13.8) * Math.max(1, radius / 1.3) * (1 + .42 * transit);
+  gl.setCamera(yaw, .32 + .05*Math.sin(time*.31) + .18*transit + shipView.pitch,
+    distance * shipView.zoom, aim.x, aim.y, aim.z, 1-width/w);
+  gl.render({t:holoCam.time, themeIdx, entities:[], quiet:pose.still, stationAlpha:0, galaxyAlpha:1, galaxyBoost:1,
+    fullAtlasAlpha:surveyAtlasReady() ? 1 : 0, galaxyFocused:true, detailLevel:!renderBudget.compact, survey:true, vessel:pose, craft:craft ? [craft] : []});
+  ctx.clearRect(0,0,w,h);
+  const {target, hold, beam, holding} = pose;
+  const recorded = !!target.status && holding && hold >= .35;
+  if (recorded) survey.lit.add(target.index);
+  const stage = !holding ? L('飞往下一站','IN TRANSIT') : target.status
+    ? (recorded ? frontierVerdict(target.status) : L('成果回放','REPLAY'))
+    : L('○ 待攻克','○ OPEN');
+  const field = survey.fields.get(target.cid);
+  const totals = L(`已解决 ${field.settled} · 待证 ${field.open}`, `${field.settled} settled · ${field.open} open`);
+  const atlas = surveyAtlasReady() && truthAtlasFull.data.counts;
+  const graph = atlas ? L(`DAG · ${atlas.truth_nodes.toLocaleString()} 节点 · ${atlas.rendered_edges.toLocaleString()} 边`,
+    `DAG · ${atlas.truth_nodes.toLocaleString()} nodes · ${atlas.rendered_edges.toLocaleString()} edges`)
+    : L('DAG · 采样视图','DAG · sampled');
+  const fieldLabel = [galaxyLabel(target.cid),totals,(w > 900 || !atlas) && graph].filter(Boolean).join(' · ');
+  if ($('#survey-field').textContent !== fieldLabel) $('#survey-field').textContent = fieldLabel;
+  const label = ['Lean4Human',galaxyLabel(target.cid),target.part && target.part+'/2'].filter(Boolean).join(' · ');
+  if ($('#survey-stage').textContent !== label) $('#survey-stage').textContent = label;
+  const result = $('#survey-result');
+  if (result.textContent !== stage) result.textContent = stage;
+  const current = holding ? survey.nav.at : survey.nav.to;
+  const next = survey.route[(current+1)%survey.route.length];
+  const context = target.part === 1
+    ? L('下一站 · ', 'Next · ') + (isEn() ? next.title : next.question)
+    : L('下一课题 · ', 'Next topic · ') + (next.theme?.[curLang()] || galaxyLabel(next.cid));
+  if ($('#survey-context').textContent !== context) $('#survey-context').textContent = context;
+  const progress = $('#survey-progress');
+  if (progress.hidden) progress.hidden = false;
+  progress.value = holding ? clamp01((hold-.1)/.83) : pose.transit;
+  const link = $('#survey-module');
+  const url = frontierApi().problemUrl(curLang(), target.id);
+  const phase = url + ':' + recorded;
+  if (link.dataset.phase !== phase) {
+    link.dataset.phase = phase;
+    const discoverer = target.status && lean4human.crew[target.who];
+    const credit = $('#survey-crew');
+    if (recorded && discoverer) {
+      credit.textContent = L('发现者 @', 'Discovered by @') + discoverer.login + ' ↗ · ' + (target.at || '').slice(0,10) + L(' 验证记录',' verified');
+      credit.href = frontierApi().contributorUrl(curLang(), discoverer.id);
+    } else {
+      credit.removeAttribute('href');
+      credit.textContent = target.proposer ? L('提出者 ', 'Proposed by ') + [target.proposer, target.year].filter(Boolean).join(' · ') : '';
+    }
+    link.href = url;
+    link.title = target.title;
+    link.textContent = (!isEn() && target.question || target.title) + ' ↗';
+  }
+  if (crossing) $('#survey-route').hidden = true;
+  else drawSurveyRoute(gl,ctx,survey,current,width,h,time,themeIdx,pose);
+  const p = holding && gl.project(...pose.star);
+  const emitter = gl.project(...pose.lamp);
+  const ice = themeIdx===1 ? '#8aff99' : themeIdx===2 ? '#00699b' : '#4af6ff';
+  if (pose.departure) drawSurveyWake(ctx,gl,pose,ice);
+  ctx.save();
+  if (themeIdx!==2) ctx.globalCompositeOperation='lighter';
+  for (const index of survey.lit) {
+    const world = frontierWorld(index);
+    const point = world && gl.project(...world);
+    if (!point || point.x<0 || point.x>width || point.y<0 || point.y>h) continue;
+    const active = index === target.index && recorded;
+    const flare = active && !pose.still ? Math.exp(-(hold-.35)*9) : 0;
+    const size = active ? 22+36*flare : 9;
+    ctx.save();
+    ctx.translate(point.x,point.y);
+    const gold = themeIdx===2 ? '#a34d00' : '#ffc360';
+    const glow = ctx.createRadialGradient(0,0,0,0,0,size*2);
+    glow.addColorStop(0,gold+'f0');
+    glow.addColorStop(.24,gold+'62');
+    glow.addColorStop(1,gold+'00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-size*2,-size*2,size*4,size*4);
+    ctx.fillStyle = themeIdx===2 ? gold : '#fff8d3';
+    for (let i=0;i<4;i++) {
+      ctx.beginPath();ctx.moveTo(-size*.12,0);ctx.lineTo(0,-size);ctx.lineTo(size*.12,0);ctx.fill();
+      ctx.rotate(Math.PI/2);
+    }
+    if (flare>.004) {
+      ctx.strokeStyle=gold;
+      ctx.globalAlpha=Math.sqrt(flare);
+      ctx.beginPath();ctx.arc(0,0,14+100*(1-Math.sqrt(flare)),0,Math.PI*2);ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (p && emitter) {
+    const scan = recorded ? .24 : beam;
+    const radius = 12 + 14*(1-beam) + 1.5*Math.sin(time*4);
+    ctx.shadowColor=ice;
+    ctx.shadowBlur=8;
+    ctx.strokeStyle=recorded ? '#ffc360' : ice;
+    ctx.lineWidth=1.4;
+    for(let i=0;i<4;i++){
+      const start = i*Math.PI/2 + time*.55;
+      ctx.beginPath(); ctx.arc(p.x,p.y,radius,start,start+1.14);ctx.stroke();
+    }
+    ctx.globalAlpha=scan;
+    const offset = Math.sin(time*5)*7;
+    ctx.fillStyle=ice+'26';
+    ctx.beginPath(); ctx.moveTo(emitter.x,emitter.y); ctx.lineTo(p.x-9,p.y+offset); ctx.lineTo(p.x+9,p.y+offset); ctx.fill();
+    for (const size of [4,1.2]) {
+      ctx.strokeStyle = size>2 ? ice+'60' : ice;
+      ctx.lineWidth=size;
+      ctx.beginPath();ctx.moveTo(emitter.x,emitter.y);ctx.lineTo(p.x,p.y);ctx.stroke();
+    }
+    ctx.fillStyle = ice;
+    ctx.fillRect(p.x-10,p.y+offset,20,1.2);
+    if (target.status) {ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation='source-over';
+    ctx.shadowBlur=0;
+    if (target.part) { ctx.restore(); return; }
+    const who = lean4human.crew[target.who]?.login;
+    const note = recorded ? [frontierVerdict(target.status),who && '@'+who].filter(Boolean).join(' · ')
+      : target.status ? L('回放 · 定位命题','Replay · locating') : L('待证 · 开放问题','Open problem');
+    ctx.font = '600 12px -apple-system, sans-serif';
+    const tw = ctx.measureText(note).width+18;
+    const side = p.x+tw+42<width ? 1 : -1;
+    const left = Math.max(4,Math.min(width-tw-4,side>0 ? p.x+36 : p.x-36-tw));
+    const ink = recorded ? '#ffd282' : '#8af5ff';
+    ctx.strokeStyle=ink;
+    ctx.beginPath();ctx.moveTo(p.x+side*14,p.y);ctx.lineTo(p.x+side*36,p.y-14);ctx.stroke();
+    ctx.fillStyle='rgba(4,12,23,.94)';
+    ctx.fillRect(left,p.y-27,tw,25);
+    ctx.fillStyle=ink;
+    ctx.textBaseline='middle';ctx.textAlign='left';
+    ctx.fillText(note,left+9,p.y-14);
+  }
+  ctx.restore();
+}
 function drawHolo3DFrame(dt = 0.016) {
   const canvas = $('#holo-3d');
   if (!canvas || /jsdom/i.test(navigator.userAgent || '')) return;
@@ -8908,11 +9727,18 @@ function drawHolo3DFrame(dt = 0.016) {
     }
   }
   const useGL = Boolean(holoCam.gl);
+  if (state.layer === 'ship') {
+    if (!useGL || typeof StationCurves === 'undefined') {
+      surveyStatus(L('3D 引擎不可用，无法跟拍','3D flight unavailable'));
+    } else if (sceneDataAsked && !truthNebula.loading && !truthNebula.loaded) {
+      surveyStatus(L('星图加载失败，无法规划航线','Star map unavailable'));
+    }
+  }
   if (!useGL && introCinema.active) skipIntroCinema();
   const activeId = state.hovered || state.selected;
   const isZenHud = $('#research-room')?.classList.contains('is-hud-zen');
   const rightGutter = (w >= 1120 && !isZenHud && !state.focused) ? (w <= 1320 ? 274 : 298) : 0;
-  const preset = LAYER_PRESETS[state.layer] || LAYER_PRESETS.mix;
+  const preset = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
 
   // Smooth damped 3D camera choreography (3-Strata Layer Transitions + Igloo fly-in + Active Theory parallax!)
   const damp = 1 - Math.exp(-Math.max(0.008, stepDt) * 5.4);
@@ -9033,17 +9859,45 @@ function drawHolo3DFrame(dt = 0.016) {
   } else if (cinemaDirector.active && useGL && !state.quiet && !reduced) {
     const SHOT_MS = 8200;
     const elapsedC = Math.max(0, nowMs - cinemaDirector.startMs);
-    const shotIdx = Math.floor(elapsedC / SHOT_MS) % CINEMA_SHOTS.length;
-    const shotFrac = (elapsedC % SHOT_MS) / SHOT_MS;
-    const shot = CINEMA_SHOTS[shotIdx];
-    const cineDamp = 1 - Math.exp(-Math.max(0.008, stepDt) * 1.45);
+    if (cinemaDirector.round < 0 || elapsedC >= SHOT_MS * cinemaDirector.plan.length) {
+      cinemaDirector.plan = cruisePlan(++cinemaDirector.round);
+      cinemaDirector.startMs = nowMs;
+      cinemaDirector.index = -1;
+    }
+    const clock = nowMs - cinemaDirector.startMs;
+    const shotIdx = Math.floor(clock / SHOT_MS);
+    const shotFrac = (clock % SHOT_MS) / SHOT_MS;
+    const shot = cinemaDirector.plan[shotIdx];
+    if (shotIdx !== cinemaDirector.index) {
+      cinemaDirector.index = shotIdx;
+      const caption = $('#cruise-caption');
+      const title = shot.module || (shot.relay
+        ? langDeptLabel(shot.relay.from) + ' → ' + langDeptLabel(shot.relay.to)
+        : shot.department ? langDeptLabel(shot.department)
+        : shot === CINEMA_SHOTS[2] ? langDeptLabel('verification')
+        : shotIdx === 0 ? L('空间站全景','Station panorama') : L('真理星系','Truth galaxies'));
+      caption.textContent = String(shotIdx+1).padStart(2,'0') + '  /  ' + title;
+      caption.hidden = false;
+      if (shot.relay) spawnSpokeFlare(shot.relay.from,shot.relay.to);
+      if (shot.department) showStationLabel(state.cells.get(shot.department), 7800);
+      if (typeof StationCurves !== 'undefined') {
+        const origin = new StationCurves.Vector3(holoCam.lookX, holoCam.lookY, holoCam.lookZ);
+        const end = new StationCurves.Vector3(shot.lookX,shot.lookY,shot.lookZ);
+        const middle = origin.clone().lerp(end,.5);
+        middle.y += Math.min(.85, origin.distanceTo(end)*.095);
+        cinemaDirector.track = new StationCurves.CatmullRomCurve3([origin,middle,end]);
+      }
+    }
+    const u = Math.min(1,shotFrac*2);
+    const target = cinemaDirector.track?.getPoint(u*u*(3-2*u));
+    const cineDamp = 1 - Math.exp(-Math.max(0.008, Math.min(dt,.15)) * 1.8);
     const swayYaw = Math.sin(shotFrac * Math.PI * 2) * 0.085;
-    holoCam.lookX += (shot.lookX - holoCam.lookX) * cineDamp;
-    holoCam.lookY += (shot.lookY - holoCam.lookY) * cineDamp;
-    holoCam.lookZ += (shot.lookZ - holoCam.lookZ) * cineDamp;
+    holoCam.lookX += ((target?.x ?? shot.lookX) - holoCam.lookX) * cineDamp;
+    holoCam.lookY += ((target?.y ?? shot.lookY) - holoCam.lookY) * cineDamp;
+    holoCam.lookZ += ((target?.z ?? shot.lookZ) - holoCam.lookZ) * cineDamp;
     holoCam.yaw += (shot.yaw + swayYaw - holoCam.yaw) * cineDamp;
     holoCam.pitch += (shot.pitch - holoCam.pitch) * cineDamp;
-    holoCam.dist += (shot.dist - holoCam.dist) * cineDamp;
+    holoCam.dist += (shot.dist * (1.06 - shotFrac*.12) - holoCam.dist) * cineDamp;
     holoCam.stationAlpha += (shot.stationAlpha - holoCam.stationAlpha) * cineDamp;
     holoCam.galaxyAlpha += (shot.galaxyAlpha - holoCam.galaxyAlpha) * cineDamp;
   } else {
@@ -9138,7 +9992,7 @@ function drawHolo3DFrame(dt = 0.016) {
   const yaw = holoCam.yaw;
   const pitch = holoCam.pitch;
   if (useGL) {
-    holoCam.gl.ensureSize(w, h, dpr);
+    holoCam.gl.ensureSize(w, h, Math.min(dpr, renderBudget.compact ? 1.25 : 2));
     holoCam.gl.setCamera(yaw, pitch, holoCam.dist,
       holoCam.lookX, holoCam.lookY, holoCam.lookZ, holoCam.ndcShiftX);
   }
@@ -9182,17 +10036,23 @@ function drawHolo3DFrame(dt = 0.016) {
       books: [107, 33, 168], publication: [17, 100, 53], outreach: [180, 60, 12], studio: [45, 67, 86]
     };
     if (truthNebula.loaded) {
-      const settledConjs = state.settledConjectures || conjectureRecords();
+      const settledConjs = state.settledConjectures || conjectureRecords().filter(hasVerdict);
       holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs, frontierForEngine());
     }
-    if (truthAtlasFull.loaded && holoCam.gl.syncFullAtlas) {
+    if (state.layer === 'ship' && surveyAtlasReady() && holoCam.gl.syncFullAtlas) {
       holoCam.gl.syncFullAtlas(truthAtlasFull.data, themeIdx);
+    }
+    if (state.layer === 'ship' && !state.focused && truthNebula.loaded && typeof StationCurves !== 'undefined') {
+      drawSurvey(holoCam.gl,ctx,w,h,nowMs,stepDt,themeIdx);
+      return;
     }
     stepGalaxyGather(gatherPlan, fly, state.layer === 'galaxy' && !introCinema.active);
     // The station geometry is static; live data only animates it. Keep every
     // department on screen even before (or without) a live observation.
     const stationDepartments = departments().length ? departments() : Object.keys(holoWorld).map(id => ({ id }));
     const glEntities = stationDepartments.map(d => {
+      const signal = stationSignals.get(d.id);
+      const pulse = !signal || reduced || state.quiet ? 0 : Math.max(0, 1 - (nowMs - signal.start)/2450);
       const cfg = holoWorld[d.id] || { x: 0, y: 0, z: 0, r: 0.7, baseH: 1.2, order: 0, hex: [116, 224, 244] };
       return {
         id: d.id,
@@ -9205,7 +10065,9 @@ function drawHolo3DFrame(dt = 0.016) {
         hEntity: towerHeight(d.id),
         rgb: isBlueprint ? (cfg.eye ? [168, 255, 118] : [34, 255, 122]) : (isLight ? (lightEntityPalette[d.id] || cfg.hex) : cfg.hex),
         isSel: d.id === activeId,
-        running: Boolean(countRunning(d))
+        running: Boolean(countRunning(d)),
+        load: Math.min(1, countRunning(d)/6),
+        pulse, signalColor: signal?.color
       };
     });
     const sonarAge = (nowMs - holoCam.sonarStart) / 1000;
@@ -9228,6 +10090,7 @@ function drawHolo3DFrame(dt = 0.016) {
       t,
       themeIdx,
       entities: glEntities,
+      detailLevel: !renderBudget.compact,
       activeId,
       focusedId: state.focused,
       bootAge: holoCam.bootAge,
@@ -9323,7 +10186,7 @@ function drawHolo3DFrame(dt = 0.016) {
     if (holoCam.hoveredLantern) {
       const hl = holoCam.projectedLanterns.find(l => (l.rec.url || l.rec.title) === (holoCam.hoveredLantern.rec.url || holoCam.hoveredLantern.rec.title));
       if (hl) {
-        const isRef = hl.rec.verdict === 'refuted';
+        const isRef = hl.rec.verdict !== 'proved';
         const lCol = isRef ? (isLight ? [184, 88, 28] : [248, 178, 114]) : (isLight ? [164, 112, 24] : [250, 224, 154]);
         ctx.save();
         ctx.strokeStyle = rgba(lCol, 0.90);
@@ -9341,7 +10204,7 @@ function drawHolo3DFrame(dt = 0.016) {
         }
         const rawTitle = curLang() === 'en' ? (hl.rec.enTitle || hl.rec.title || 'Settled Conjecture') : (hl.rec.title || hl.rec.enTitle || '已归档猜想');
         const shortT = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
-        const badge = `${isRef ? tr('lantern_refuted', '✕ 反驳') : tr('lantern_proved', '✓ 已证明')} · ${shortT} · ${tr('lantern_click', '点击读证明')}`;
+        const badge = `${verdictLabel(hl.rec)} · ${shortT} · ${L('查看来源', 'View source')}`;
         ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
         const tw = ctx.measureText(badge).width + 18;
         const bx = Math.max(24, Math.min(maxSafeX - tw, hl.x - tw * 0.5));
@@ -10119,7 +10982,7 @@ function drawHolo3DFrame(dt = 0.016) {
     const a = holoWorld[fl.fromId], b = holoWorld[fl.toId];
     if (!a || !b) continue;
     const u = fl.age;
-    const tailU = Math.max(0, u - 0.16);
+    const tailU = Math.max(0, u - 0.28);
     const ptAt = frac => {
       const lx = a.x + (b.x - a.x) * frac;
       const lz = a.z + (b.z - a.z) * frac;
@@ -10133,8 +10996,21 @@ function drawHolo3DFrame(dt = 0.016) {
     grad.addColorStop(0, rgba(fl.rgb, 0));
     grad.addColorStop(1, rgba([230, 248, 255], fade * 0.78));
     ctx.strokeStyle = grad;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(pTail.x, pTail.y); ctx.lineTo(pHead.x, pHead.y); ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(pTail.x, pTail.y);
+    for (let i=1; i<=9; ++i) {
+      const q = ptAt(tailU + (u-tailU)*i/9);
+      if (q) ctx.lineTo(q.x,q.y);
+    }
+    ctx.stroke();
+    if (!renderBudget.compact) {
+      const glow = ctx.createRadialGradient(pHead.x,pHead.y,0,pHead.x,pHead.y,10);
+      glow.addColorStop(0,rgba(fl.rgb,fade*.65));
+      glow.addColorStop(1,rgba(fl.rgb,0));
+      ctx.fillStyle = glow;
+      ctx.fillRect(pHead.x-10,pHead.y-10,20,20);
+    }
     ctx.fillStyle = rgba([245, 252, 255], fade * 0.9);
     ctx.beginPath(); ctx.arc(pHead.x, pHead.y, 1.8, 0, Math.PI * 2); ctx.fill();
   }
@@ -10850,6 +11726,18 @@ function drawHolo3DFrame(dt = 0.016) {
   ctx.restore();
 }
 
+const renderBudget = { compact: false, elapsed: 0, frames: 0 };
+function sampleFrameTime(dt) {
+  if (dt <= 0 || dt > .6 || introCinema.active) return;
+  renderBudget.elapsed += dt;
+  renderBudget.frames++;
+  if (renderBudget.elapsed < 4) return;
+  const fps = renderBudget.frames / renderBudget.elapsed;
+  if (fps < 26) renderBudget.compact = true;
+  if (fps > 52) renderBudget.compact = false;
+  renderBudget.elapsed = renderBudget.frames = 0;
+}
+
 function startHoloLoop() {
   if (holoCam.raf || /jsdom/i.test(navigator.userAgent || '')) return;
   loadTruthNebula();
@@ -10862,6 +11750,7 @@ function startHoloLoop() {
     const dt = prev === undefined ? 0 : (now - prev) / 1000;
     prev = now;
     if (!document.hidden) {
+      sampleFrameTime(dt);
       drawHolo3DFrame(dt);
       stepSciFiLog(dt);
       stepXpFlights(now);
@@ -10910,7 +11799,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   };
   const inGalaxyView = () => Boolean(truthGrowth.manualFocus && !truthGrowth.manualFocus.closing);
   const lanternHint = l => {
-    const vLabel = l.rec.verdict === 'refuted' ? L('反驳', 'Refuted') : L('已证明', 'Proved');
+    const vLabel = verdictLabel(l.rec);
     const lTitle = isEn() ? (l.rec.enTitle || l.rec.title) : (l.rec.title || l.rec.enTitle);
     return isEn() ? `✦ Conjecture Lantern (${vLabel}) · ${lTitle} · Click to read proof archive` : `✦ 猜想提灯（${vLabel}）· ${lTitle} · 点击阅读证明档案`;
   };
@@ -10933,7 +11822,24 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
     return best;
   };
 
+  const shipControl = e => e.target.closest('a, button, select, input, nyx-assistant, .scene-controls, .scifi-log-wall, .department-panel, .galaxy-node-card');
+  const shipPointers = shipView.pointers;
+  const endShipGesture = e => {
+    if (e.pointerId == null) shipPointers.clear();
+    else shipPointers.delete(e.pointerId);
+    if (!shipPointers.size && !holoCam.dragging) boardEl.classList.remove('is-dragging');
+  };
+  boardEl.addEventListener('lostpointercapture', endShipGesture);
+  window.addEventListener('blur', endShipGesture);
+  window.addEventListener('pointercancel', endShipGesture);
   boardEl.addEventListener('pointerdown', e => {
+    if (state.layer === 'ship') {
+      if (e.button !== 0 || state.focused || shipControl(e)) return;
+      boardEl.setPointerCapture(e.pointerId);
+      shipPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+      boardEl.classList.add('is-dragging');
+      return;
+    }
     if (e.button !== 0 || state.focused || e.target.closest('nyx-assistant, button, a, .department-lens, .scifi-log-wall, .department-panel, .galaxy-node-card, .genesis-scrub-bar, .intro-cinema-pill')) return;
     setHoveredLabel(null);
     skipIntroCinema();
@@ -10948,6 +11854,24 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   window.addEventListener('pointermove', e => {
     if (e.target !== $('#holo-3d') || state.focused || galaxyDetail.picks.length || e.pointerType === 'touch') {
       setHoveredLabel(null);
+    }
+    if (state.layer === 'ship') {
+      const point = shipPointers.get(e.pointerId);
+      if (!point) return;
+      const x=e.clientX, y=e.clientY;
+      if (shipPointers.size === 1) {
+        const scale = e.pointerType === 'touch' ? .007 : .0042;
+        shipView.yaw -= (x-point.x)*scale;
+        shipView.pitch = Math.max(-.65,Math.min(.65,shipView.pitch+(y-point.y)*scale));
+      } else if (shipPointers.size === 2) {
+        const other = [...shipPointers.values()].find(p=>p!==point);
+        const before = Math.hypot(point.x-other.x,point.y-other.y);
+        const after = Math.hypot(x-other.x,y-other.y);
+        if (before>3 && after>3) zoomShip(before/after);
+      }
+      point.x=x;
+      point.y=y;
+      return;
     }
     // Active Theory / Igloo subtle living cursor parallax
     if (window.innerWidth > 0 && window.innerHeight > 0) {
@@ -10966,7 +11890,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
       holoCam.lastX = e.clientX;
       holoCam.lastY = e.clientY;
       // Smooth orbital drag around the 3D monolith plaza & 3D cosmic sky dome!
-      const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.mix;
+      const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
       const nextYaw = holoCam.targetYaw - dx * 0.0042;
       const nextPitch = holoCam.targetPitch + dy * 0.0034;
       if (Number.isFinite(nextYaw)) holoCam.targetYaw = Math.max(-0.58, Math.min(0.58, nextYaw));
@@ -11075,6 +11999,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   }, { passive: true });
 
   window.addEventListener('pointerup', e => {
+    if (shipPointers.has(e.pointerId)) { endShipGesture(e); return; }
     if (!holoCam.dragging) return;
     const moved = holoCam.dragMoved;
     holoCam.dragging = false;
@@ -11154,7 +12079,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         }
       } else if (truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) {
         exitGalaxyMainView(performance.now());
-      } else if (state.layer === 'galaxy' || (state.layer === 'mix' && e.clientY < window.innerHeight * 0.56)) {
+      } else if (state.layer === 'galaxy' || (state.layer === 'station' && e.clientY < window.innerHeight * 0.56)) {
         // Clicking open starlight strums the celestial harp with a calm ripple & meteor (zero fake XP!)
         triggerSkyStrum(e.clientX, e.clientY);
       }
@@ -11170,17 +12095,25 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   window.addEventListener('blur', stopBoardDrag);
 
   boardEl.addEventListener('dblclick', e => {
+    if (state.layer === 'ship') {
+      if (!shipControl(e)) Object.assign(shipView,{yaw:0,pitch:0,zoom:1});
+      return;
+    }
     if (state.focused || e.target.closest('nyx-assistant, button, a, .department-lens, .scifi-log-wall, .department-panel, .galaxy-node-card, .genesis-scrub-bar, .intro-cinema-pill')) return;
     skipIntroCinema();
     stopCinemaDirector();
     holoCam.galaxyZoomScale = 1.0;
-    const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.mix;
+    const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
     holoCam.targetYaw = 0.0;
     holoCam.targetPitch = lp.pitch;
     holoCam.targetDist = lp.dist;
   });
 
   const handleBoardZoom = (deltaY, ctrlKey, now = performance.now()) => {
+    if (state.layer === 'ship') {
+      zoomShip(Math.exp(deltaY*(ctrlKey ? .008 : .0015)));
+      return;
+    }
     skipIntroCinema();
     stopCinemaDirector();
     const inGalaxy = Boolean(truthGrowth.manualFocus && !truthGrowth.manualFocus.closing);
@@ -11207,6 +12140,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   };
 
   boardEl.addEventListener('wheel', e => {
+    if (state.layer === 'ship' && shipControl(e)) return;
     if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
     if (!e.ctrlKey && e.target.closest('.galaxy-node-card')) return;
     e.preventDefault();
@@ -11216,18 +12150,24 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   // Safari macOS native trackpad pinch support (gesturestart / gesturechange)
   let safariGestureScale = 1;
   boardEl.addEventListener('gesturestart', e => {
+    if (state.layer === 'ship' && shipControl(e)) return;
     if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
-    skipIntroCinema();
-    stopCinemaDirector();
+    if (state.layer !== 'ship') {
+      skipIntroCinema();
+      stopCinemaDirector();
+    }
     e.preventDefault();
     safariGestureScale = e.scale || 1;
   }, { passive: false });
   boardEl.addEventListener('gesturechange', e => {
+    if (state.layer === 'ship' && shipControl(e)) return;
     if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
     e.preventDefault();
     const cur = e.scale || 1;
     const ds = safariGestureScale - cur;
     safariGestureScale = cur;
+    // Safari can send native gestures alongside the two captured touches.
+    if (state.layer === 'ship' && shipPointers.size >= 2) return;
     handleBoardZoom(ds * 55, true, performance.now());
   }, { passive: false });
 }
@@ -11279,14 +12219,38 @@ $('#genesis-close-btn')?.addEventListener('click', () => {
   updateGenesisScrubUI();
 });
 
-function applyLayer(layer) {
-  const next = LAYER_PRESETS[layer] ? layer : 'mix';
+function applyLayer(layer, audible = true) {
+  stopCinemaDirector();
+  const next = Object.hasOwn(LAYER_PRESETS,layer) ? layer : 'station';
+  if (state.layer !== next && (state.layer === 'ship' || next === 'ship')) {
+    shipView.pointers.clear();
+    holoCam.dragging = false;
+    boardEl.classList.remove('is-dragging');
+    boardEl.style.cursor = '';
+  }
+  $('#survey').hidden = next !== 'ship';
+  if (next === 'ship') {
+    skipIntroCinema();
+    if (state.focused) closeDepartmentLens();
+    if (state.mode !== 'organization') setMode('organization');
+    closeGalaxyNodeCard();
+    closeVesselCard();
+    lean4human.screen = null;
+    truthGrowth.manualFocus = null;
+    genesisScrub.open = genesisScrub.playing = false;
+    genesisScrub.value = 1;
+    updateGenesisScrubUI();
+    closeDockDrawer();
+    surveyStatus(L('寻星','SEEK'));
+    void loadLean4Human();
+    void loadFullTruthAtlas();
+  }
   const changed = state.layer !== next;
   state.layer = next;
   const preset = LAYER_PRESETS[next];
   const room = $('#research-room');
   if (room) room.dataset.layer = next;
-  for (const b of document.querySelectorAll('[data-layer]')) {
+  for (const b of document.querySelectorAll('button[data-layer]')) {
     b.setAttribute('aria-pressed', String(b.dataset.layer === next));
   }
   holoCam.targetYaw = 0.0;
@@ -11299,7 +12263,7 @@ function applyLayer(layer) {
   if (changed) {
     if (next === 'galaxy') void loadStarfieldEvidence();
     if (next !== 'galaxy') for (const cell of state.cells.values()) showStationLabel(cell, 4000);
-    sciFiAudio.playLayer(next);
+    if (audible) sciFiAudio.playLayer(next);
   }
 }
 
@@ -11310,12 +12274,21 @@ function updateLayerHint(layer = state.layer) {
       ? tr('hint_galaxy', '浩瀚星空真值 DAG 穹顶 · 点击任意星系飞入节点网络 · Shift+划动拨弦')
       : layer === 'station'
         ? tr('hint_station', '24/7 活态轨道空间站 · 实时循环产线与滑轨支路 · 点击部门飞入舱内')
-        : tr('hint_mix', '周天星阵环绕天地 · 拖拽环视（双击复位） · 点击星海拨弦 · 按 Space 灵识扫频');
+        : tr('layer_ship_title', '自动跟拍 Lean4Human 母舰');
   }
 }
 
-for (const layerBtn of document.querySelectorAll('[data-layer]')) {
-  layerBtn.addEventListener('click', () => applyLayer(layerBtn.dataset.layer));
+for (const layerBtn of document.querySelectorAll('button[data-layer]')) {
+  layerBtn.addEventListener('click', () => {
+    const layer = layerBtn.dataset.layer;
+    applyLayer(layer);
+    try {
+      localStorage.setItem('trureturing-live.layer',layer);
+      const url = new URL(location.href);
+      url.searchParams.set('layer',layer);
+      history.replaceState(history.state,'',url);
+    } catch {}
+  });
 }
 if ($('#research-room')) $('#research-room').dataset.layer = state.layer;
 
@@ -11524,7 +12497,7 @@ window.addEventListener('resize', () => renderHoloSky(), { passive: true });
 const dockTitles = {
   'live-ops': '遥测 // Lean CI 检验灯阵与跨部门接力',
   'questions': '研究 // 当前在研课题索引',
-  'conjectures': '档案 // 猜想解决与反驳档案库（永久归档 + Lean 实时合入）',
+  'conjectures': '研究档案',
   'publications': '档案 // 双语书稿与公开论文',
   'ecosystem': '基础 // 公开研究仓库与 Rust 开源模板'
 };
@@ -11532,7 +12505,7 @@ const dockTitles = {
 const dockTitlesEn = {
   'live-ops': 'TELEMETRY // LEAN CI VERIFICATION ARRAY & CROSS-DECK RELAYS',
   'questions': 'RESEARCH // ACTIVE MATHEMATICAL THREADS',
-  'conjectures': 'ARCHIVE // SETTLED CONJECTURES & REFUTATIONS (CURATED + LIVE LEAN)',
+  'conjectures': 'Research archive',
   'publications': 'ARCHIVE // BILINGUAL MONOGRAPHS & PUBLIC PAPERS',
   'ecosystem': 'INFRA // PUBLIC RESEARCH REPOSITORIES & RUST TEMPLATE'
 };
@@ -11671,7 +12644,7 @@ function showGuideScene(target) {
     truthGrowth.manualFocus = {cid: cluster.id, cluster, start: performance.now(), closing: false};
     updateGalaxyBackBar();
   } else if (target === 'overview' || target === 'station' || target === 'starfield') {
-    applyLayer(target === 'starfield' ? 'galaxy' : target === 'station' ? 'station' : 'mix');
+    applyLayer(target === 'starfield' ? 'galaxy' : 'station');
   }
   return true;
 }
@@ -11683,7 +12656,7 @@ function guideActivity(a) {
   const url = safeURL(a.url);
   const source = url !== '#' && url.length <= 512 ? url : null;
   let category = 'work';
-  if (source && isSettledMathRecord(a)) category = 'research';
+  if (source && isMathUpdate(a)) category = 'research';
   else if (a.kind === 'automation') category = 'checks';
   else if (a.department === 'review') category = 'reviews';
   else if (['books', 'publication'].includes(a.department)) category = 'publishing';
@@ -11806,7 +12779,7 @@ async function readStarfield({section, domainId, query = '', connected = false, 
         dependency: 'A directed edge runs from a prerequisite to the module using it. Bundles aggregate connections between domains in each direction.',
         reuseTier: 'Higher tiers mark modules with more downstream reuse. Brightness or proximity alone cannot establish a dependency.',
         growth: 'Newly frozen D5 modules come from the live dev feed. Their animated branches illustrate arrival. Preview stars are demonstrations.',
-        lantern: 'Settled conjecture records carry a verdict and evidence source. Some are curated, others are inferred from closed or merged public activity.'}}};
+        lantern: 'Only archived verdicts appear as lanterns. Closed issues and merged PRs do not establish mathematical outcomes.'}}};
   }
   const inDomain = cid => !domain || cid === domain.id;
   if (section === 'bundles') {
@@ -11820,7 +12793,7 @@ async function readStarfield({section, domainId, query = '', connected = false, 
       source: galaxyNodeSourceUrl(ev.module, ev.commit)}));
   }
   if (section === 'lanterns') {
-    const records = conjectureRecords().filter(rec => inDomain(matchGalaxyCidForText([rec.area, rec.title, rec.enTitle].join(' '))));
+    const records = conjectureRecords().filter(hasVerdict).filter(rec => inDomain(matchGalaxyCidForText([rec.area, rec.title, rec.enTitle].join(' '))));
     return skyPage(records, offset, rec => ({title: rec.title, verdict: rec.verdict,
       provenance: rec.live ? 'inferred from public activity' : 'curated ledger', evidence: rec.evidenceKind,
       recordedAt: rec.settledAt, ...(rec.live ? {} : {summary: rec.summary.slice(0, 260)}),
@@ -11885,7 +12858,7 @@ async function showSkyRecord(target, signal) {
       x: window.innerWidth * 0.5, y: window.innerHeight * 0.5});
     return {ok: true, value: {opened: target, title: record.value.title, summary: record.value.summary, source: record.value.source}};
   }
-  const rec = conjectureRecords().find(r => 'lantern:' + r.id === target);
+  const rec = conjectureRecords().filter(hasVerdict).find(r => 'lantern:' + r.id === target);
   if (!rec) return skyUnavailable('This conjecture record is unavailable.');
   const cid = matchGalaxyCidForText([rec.area, rec.title, rec.enTitle].join(' '));
   if (!showGuideScene('galaxy:' + cid)) return skyUnavailable('The galaxy could not be opened.');
@@ -12739,6 +13712,17 @@ document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
 
 document.addEventListener('keydown', event => {
   if (event.target.closest?.('nyx-assistant')) return;
+  if (finder.open) return;
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    openFinder();
+    return;
+  }
+  if (optionsMenu.open && event.key === 'Escape') {
+    optionsMenu.open = false;
+    optionsMenu.querySelector('summary').focus();
+    return;
+  }
   if (event.key === 'Escape') {
     if (introCinema.active) {
       skipIntroCinema();
@@ -12781,7 +13765,7 @@ try {
   i18n()?.applyDom(document);
   if (isEn()) {
     const set = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
-    set('#hive-hover-hint', tr('hint_mix', '3-Strata Observatory · Drag to orbit (dbl-click reset) · Click sky to strum · Space for Sonar'));
+    updateLayerHint();
     set('#ticker-text', 'Connecting to trureturing live collaboration & Lean CI stream…');
     set('#dock-drawer-title', dockTitlesEn['live-ops']);
     set('#realm-stage', `${tr('stage_prefix', 'TIER ')}IV`);
@@ -12794,7 +13778,7 @@ try {
     set('#activity-note', 'Live research signals');
     set('#relay-summary', 'Cross-deck flow');
     set('#live-feed-meta', 'Syncing…');
-    set('#conjecture-summary', 'Loading curated & live Lean proofs and refutations…');
+    set('#conjecture-summary', 'Loading research archive…');
     updateLogBadge();
     syncFullscreenButton();
   }
@@ -12805,6 +13789,9 @@ try {
   renderHoloSky();
   triggerScanSweep();
 }
+let initialLayer = new URLSearchParams(location.search).get('layer');
+try { initialLayer ||= localStorage.getItem('trureturing-live.layer'); } catch {}
+if (initialLayer && Object.hasOwn(LAYER_PRESETS,initialLayer)) applyLayer(initialLayer,false);
 startHoloLoop();
 startGrowthPreview();
 
@@ -12833,6 +13820,7 @@ setInterval(() => { if (!document.hidden) refreshSnapshot(); }, 60000);
 setInterval(() => { if (!document.hidden || guideEvents) refreshLive(); }, 8000);
 setInterval(() => {
   if (!document.hidden) {
+    updateDispatchHistory();
     renderHealth();
     if (isStale()) renderLive();
   }
