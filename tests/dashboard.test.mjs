@@ -1698,6 +1698,104 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
+test('cloud packing respects viewport, depth, elapsed time and the active field', async () => {
+  const {win,dom} = await boot();
+  try {
+    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid-3,1,0],radius:1.4+cid*.08}));
+    const layout = (aspect,time,flight=null)=>win.cloudLayout(frames,aspect,.72,time,flight);
+    const wide = layout(1.5,0), narrow=layout(.8,0);
+    const range = (map,axis)=>{
+      const values=[...map.values()].map(c=>c.pivot[axis]+c.offset[axis]);
+      return Math.max(...values)-Math.min(...values);
+    };
+    assert.equal(wide.size,frames.length);
+    assert.ok(range(wide,0)>range(narrow,0));
+    assert.ok(range(wide,1)>7 && range(wide,2)>2);
+    assert.deepEqual(wide,layout(1.5,0));
+    assert.notDeepEqual(wide,layout(1.5,12));
+    const flight = {...frames[2],anchor:[1,2,3],distance:3.4,yaw:.3,pitch:-.2,scale:2.5};
+    const near = layout(1.5,5,flight);
+    assert.equal(near.get(2).scale,2.5);
+    assert.deepEqual([...near.get(2).offset],[0,0,0]);
+    assert.ok([...near.values()].every(v=>v.offset.every(Number.isFinite)));
+    assert.equal(layout(.8,0,null).size,7);
+  } finally { dom.window.close(); }
+});
+
+test('Ship keeps other fields in the viewing frustum at distinct depths and orbits about the hull',async()=>{
+  const {win,dom,scene}=await boot({reduced:true});
+  try {
+    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid,0,0],radius:1.6}));
+    const anchor=[2,-3,4];
+    for (const aspect of [.62,1.5]) for (const yaw of [0,1.6,-2.8]) {
+      const pitch=-.48, distance=aspect<1 ? 2.2 : 3.4, fov=.72;
+      const view={...frames[3],anchor,distance,yaw,pitch,scale:2.7};
+      const layout=win.cloudLayout(frames,aspect,fov,15,view);
+      const {right,up}=win.galaxyViewBasis(yaw,pitch);
+      const back=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
+      const depths=[],radii=[];
+      for (const [cid,c] of layout) {
+        if (cid===view.cid) continue;
+        const rel=c.pivot.map((v,i)=>v+c.offset[i]-anchor[i]);
+        const dot=axis=>axis.reduce((s,v,i)=>s+v*rel[i],0);
+        const depth=distance-dot(back);
+        depths.push(depth);
+        radii.push(frames[cid].radius*c.scale/depth);
+        assert.ok(depth>distance+6 && c.alpha<1 && c.scale>0);
+        assert.ok(Math.abs(dot(right))<depth*Math.tan(fov/2)*aspect);
+        assert.ok(Math.abs(dot(up))<depth*Math.tan(fov/2));
+      }
+      assert.equal(depths.length,6);
+      assert.ok(Math.max(...depths)-Math.min(...depths)>6);
+      assert.ok(Math.max(...radii)>3*Math.min(...radii));
+      const gl={setCamera:(...args)=>{gl.args=args;}};
+      Object.assign(scene.shipView,{yaw:.25,pitch:.15,zoom:1.2});
+      win.followVesselCamera(gl,{pos:anchor},view,900,1200);
+      assert.deepEqual(gl.args,[yaw+.25,pitch+.15,distance*1.2,...anchor,.25]);
+      assert.deepEqual(win.cloudLayout(frames,aspect,fov,15,view),layout);
+    }
+  } finally {dom.window.close();}
+});
+
+test('handover brings the next field into the foreground before the old field recedes',async()=>{
+  const {win,dom,scene}=await boot();
+  try {
+    const frames=[0,1,2].map(cid=>({cid,center:[cid*9,0,0],radius:1.5}));
+    scene.lean4human.survey={route:frames.map(({cid})=>({cid,index:cid}))};
+    scene.holoCam.gl={frontierStars:frames.map(f=>[...f.center,f.cid]),mapSkyPointBase:(x,y,z)=>[x,y,z]};
+    scene.truthNebula.stars=frames.flatMap(({cid})=>[-100,0,100].map(z=>[cid*9000,0,z,cid]));
+    const sample=ms=>{
+      const view=win.flightView(frames,{at:0,to:1,since:0},1200,0,ms);
+      const layout=win.cloudLayout(frames,1.4,.72,0,view);
+      return frames.map(({cid})=>{
+        const c=layout.get(cid);
+        const distance=Math.hypot(...c.pivot.map((v,i)=>v+c.offset[i]-view.anchor[i]));
+        return {distance,scale:c.scale};
+      });
+    };
+    const start=sample(0),middle=sample(2400),end=sample(4800);
+    assert.equal(start[0].distance,0);
+    assert.ok(start[1].distance<start[2].distance);
+    assert.ok(middle[0].distance<2 && middle[1].distance<2);
+    assert.ok(middle[1].scale>start[1].scale);
+    assert.equal(end[1].distance,0);
+    assert.ok(end[0].distance>end[2].distance);
+  } finally {dom.window.close();}
+});
+
+test('flight follows a dense local chord, ignoring isolated points and unrelated fields',async()=>{
+  const {win,dom}=await boot();
+  try {
+    const stars=Array.from({length:60},(_,i)=>[i/100,4,3,1]);
+    stars.push([0,0,0,1],[1,200,90,2]);
+    const lane=win.flightLane(stars,1,[0,0,0]);
+    assert.equal(lane.length,3);
+    assert.ok(lane[0][0]<lane[1][0] && lane[1][0]<lane[2][0]);
+    assert.ok(lane.every(p=>p[1]===4 && p[2]===3));
+    assert.equal(win.flightLane(stars,4,[0,0,0]),null);
+  } finally {dom.window.close();}
+});
+
 test('Ship publishes current-camera hits, enters the real cluster and returns to the same stop', async () => {
   const {dom,win,doc,scene} = await boot({reduced:true});
   try {

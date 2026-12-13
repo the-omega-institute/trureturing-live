@@ -341,6 +341,8 @@
   uniform float uPitch;
   uniform float uGalaxyAlpha; // 0.25 (station) .. 1.0 (mix) .. 1.50 (galaxy)
   uniform float uGalaxyBoost; // 0.0 (mix/station) .. 1.0 (cosmos / galaxy focus)
+  uniform sampler2D uDensity;
+  uniform vec2 uDensityScale;
   uniform float uAspect;
   uniform float uNdcShiftX;
   out vec4 fragColor;
@@ -439,12 +441,20 @@
     float n1 = fbm(skyP * 1.85 + vec2(uTime * 0.003, 0.0));
     vec3 depthTint = uTheme > 0.5 ? vec3(0.000, 0.028, 0.010) : vec3(0.024, 0.048, 0.084);
     col += depthTint * (n1 * 0.22) * smoothstep(0.15, 0.85, vUv.y) * (1.0 - uGalaxyBoost * 0.45);
-    if (uTheme < .5) {
-      vec2 dust = skyP + vec2(uYaw * .12, uPitch * .08);
-      float cloud = noise(dust*8.0 + n1*3.2);
-      float band = dust.y - .22 - dust.x*.19 + (n1-.5)*.38 + (cloud-.5)*.08;
-      float haze = exp(-abs(band)*6.2) * (.35 + cloud) * (.3 + n1);
-      col += mix(vec3(.014,.083,.135),vec3(.105,.044,.125),smoothstep(.25,.75,n1)) * haze;
+    if (uDensityScale.x > 0.) {
+      // Wide and narrow density kernels reveal the actual projected arms.
+      // Isolated nodes are below the threshold for either layer.
+      vec4 density = texture(uDensity, vUv * uDensityScale);
+      float veil = smoothstep(.046, .48, density.r);
+      float ridge = smoothstep(.098, .68, density.g);
+      vec2 tint = clamp(density.ba / max(.001, density.r), 0., 1.);
+      vec3 mist = mix(vec3(.016,.107,.154), vec3(.114,.044,.149), tint.x);
+      vec3 core = mix(vec3(.058,.131,.16), vec3(.15,.088,.043), tint.y);
+      float strand = noise(skyP * vec2(28.,47.) + n1*4.);
+      float grain = .52 + .72*strand + .32*n1;
+      vec3 glow = (.62*veil*mist + .47*ridge*core) * grain;
+      if (uTheme > .5) glow = vec3(.04,.59,.29)*glow.g;
+      col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
     }
 
     // Subtle aura strictly behind the crowning Akasha Eye
@@ -925,6 +935,7 @@
   uniform float uGatherAlpha[9];
   uniform float uTheme;
   uniform float uGrowthDetail[9];
+  uniform float uDensityDiameter;
   out vec3 vCol;
   out float vAlpha;
   out float vKind;
@@ -939,6 +950,16 @@
     gl_Position = clip;
     // Topological layer reveal during time scrubbing.
     float genMask = aGen < 0.0 ? 1.0 : smoothstep(aGen - 0.04, aGen + 0.06, uGenesisCut);
+    if (uDensityDiameter > 0.) {
+      float nearField = 1. - smoothstep(3., 9., clip.w);
+      gl_PointSize = uDensityDiameter * (clamp(23. / max(1.,clip.w), .64, 1.52) + 2.3*nearField);
+      float weight = mix(.48, 1., aAlpha) * (gi == 8 ? .25 : 1.);
+      vAlpha = weight * (1.+1.8*nearField) * genMask * uGatherAlpha[gi] * (1. - .72*uGrowthDetail[gi]);
+      vCol = vec3(.5+.49*cos(float(gi)*2.4 + aGen*1.8), smoothstep(.4,.98,aGen), 0.);
+      vKind = 4.;
+      vHub = vSeed = 0.;
+      return;
+    }
     float genBloom = (aGen >= 0.0 && uGenesisCut < 1.02) ? exp(-pow((uGenesisCut - aGen) * 14.0, 2.0)) : 0.0;
     float isAtlasDisc = step(40.0, aSize);
     float baseSize = isAtlasDisc > 0.5 ? (aSize - 40.0) : aSize;
@@ -956,7 +977,7 @@
     float depthScale = isAtlasDisc > 0.5
       ? clamp(24.5 / max(12.5, clip.w), 0.78, 1.34)
       : clamp(28.0 / max(9.0, clip.w), 0.76, 2.05);
-    float pSize = baseSize * boostSz * uDpr * depthScale;
+    float pSize = baseSize * boostSz * uDpr * depthScale * (1.+1.4*(1.-smoothstep(.5,5.,clip.w)));
     float scaled = pSize * (isCloud > 0.5 ? pow(g.w, 0.55) : pow(g.w, 0.20)) * (1.0 + genBloom * 0.65) * step(0.005, genMask);
     gl_PointSize = min(scaled, (isCloud > 0.5 ? 140.0 : 28.0) * uDpr);
     vCol = mix(aCol, vec3(1.0, 0.98, 0.90), genBloom * 0.55);
@@ -988,6 +1009,12 @@
     vec2 d = gl_PointCoord - 0.5;
     float r = length(d) * 2.0;
     if (r > 1.0) discard;
+    if (vKind > 3.5) {
+      float wide = .041 * vAlpha * exp(-4.5*r*r);
+      float narrow = .092 * vAlpha * exp(-34.*r*r);
+      fragColor = vec4(wide, narrow, vCol.xy * wide);
+      return;
+    }
     if (vKind > 2.5) {
       if (uTheme > 0.5 && uTheme < 1.5) {
         // Matrix Digital Construct Node: sharp phosphor data-diamond/pixel glyph with CRT scan flicker!
@@ -2411,6 +2438,51 @@
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       };
 
+      const atlasVis = this.geo.atlasNodeCount > 0 ? Math.max(0, Math.min(1, fullAtlasAlpha)) : 0;
+      const ringVis = galaxyAlpha * (1 - atlasVis);
+      const drawStarBuffer = (densityDiameter = 0) => {
+        const sp = this.starProg;
+        gl.useProgram(sp.p);
+        gl.uniformMatrix4fv(sp.u.uViewProj, false, this.viewProj);
+        gl.uniform1f(sp.u.uDensityDiameter, densityDiameter);
+        gl.uniform1f(sp.u.uDpr, this.dpr);
+        gl.uniform1f(sp.u.uAlphaMul, Math.min(1.12, ringVis));
+        gl.uniform1f(sp.u.uTime, tAnim);
+        gl.uniform1f(sp.u.uGenesisCut, genesisCut);
+        gl.uniform1f(sp.u.uGalaxyBoost, galaxyBoost);
+        gl.uniform1f(sp.u.uTheme, themeIdx);
+        this.bindGather(sp);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.geo.starVbo);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 40, 24);
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 28);
+        gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 40, 32);
+        gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 40, 36);
+        gl.drawArrays(gl.POINTS, 0, this.geo.starCount);
+        gl.disableVertexAttribArray(3);
+        gl.disableVertexAttribArray(4);
+        gl.disableVertexAttribArray(5);
+      };
+
+      // Borrow the bloom target before the sky pass. The reduced viewport caps
+      // fill cost regardless of display DPI. The sky sits behind all solid meshes.
+      let densityW = 0, densityH = 0;
+      if (this.geo.starCount && ringVis > .04 && !isLight) {
+        const scale = Math.min(.25, (this.detailLevel ? 320 : 210) / this.fboH, 560 / this.fboW);
+        densityW = Math.max(1, Math.round(this.fboW * scale));
+        densityH = Math.max(1, Math.round(this.fboH * scale));
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomA.fbo);
+        gl.viewport(0, 0, densityW, densityH);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        drawStarBuffer(Math.min(34, densityH * .125));
+        gl.uniform1f(this.starProg.u.uDensityDiameter, 0);
+      }
+
       // ---- PASS 1: RENDER 3-STRATA SCENE INTO HDR OFFSCREEN FBO ----
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFBO.fbo);
       gl.viewport(0, 0, this.fboW, this.fboH);
@@ -2423,6 +2495,10 @@
       {
         const sk = this.skyProg;
         gl.useProgram(sk.p);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
+        gl.uniform1i(sk.u.uDensity, 0);
+        gl.uniform2f(sk.u.uDensityScale, densityW / this.bloomA.w, densityH / this.bloomA.h);
         gl.uniform1f(sk.u.uTheme, themeIdx);
         gl.uniform1f(sk.u.uTime, tAnim);
         gl.uniform1f(sk.u.uYaw, this.yaw);
@@ -2658,7 +2734,7 @@
             this.drawMesh(this.geo.stuInner, this.modelMat, this.geo.tints.cyan, act, run, themeIdx, tAnim, edgeA * 0.42, entAlpha, genesisRadius);
           } else if (e.id === 'direction') {
             const fy = y0 + Math.sin(tAnim * 0.85) * 0.08;
-            const scEye = bootK * (1.24 + galaxyBoost * 0.24 + stationFocus * 0.16);
+            const scEye = bootK * (1.24 - galaxyBoost * 0.54 + stationFocus * 0.16);
             const eyeAct = Math.max(act, 0.70 + galaxyBoost * 0.20 + stationFocus * 0.18);
             const ringAct = Math.max(act, 0.56 + galaxyBoost * 0.18 + stationFocus * 0.16);
             M4.compose(this.modelMat, e.x, fy, e.z, 0, tAnim * 0.20, 0, scEye, scEye, scEye);
@@ -2762,8 +2838,6 @@
       // 1E. STRATUM 3 — REAL TRUTH DAG COSMOS (18,986-node authentic atlas-branched-dag-v5 in Cosmos; 3D Helical Ring in Hybrid/Station!)
       if (galaxyAlpha > 0.04 || fullAtlasAlpha > 0.04) {
         gl.depthMask(false);
-        const atlasVis = (this.geo.atlasNodeCount > 0) ? Math.max(0, Math.min(1, fullAtlasAlpha)) : 0.0;
-        const ringVis = galaxyAlpha * (1.0 - atlasVis);
 
         // 1E-A. FULL 18,986-NODE REAL TRUTH DAG ATLAS + 16,000 REAL DIRECTED DEPENDENCY EDGES (Cosmos primary mode!)
         if (atlasVis > 0.02) {
@@ -2864,29 +2938,7 @@
           }
 
           // Dependency-tiered orbital galaxy stars (alpha-blended crisp discs sorted tier 0 -> 4 + Conjecture Lanterns!)
-          if (this.geo.starCount > 0) {
-            const sp = this.starProg;
-            gl.useProgram(sp.p);
-            gl.uniformMatrix4fv(sp.u.uViewProj, false, this.viewProj);
-            gl.uniform1f(sp.u.uDpr, this.dpr);
-            gl.uniform1f(sp.u.uAlphaMul, Math.min(1.12, ringVis));
-            gl.uniform1f(sp.u.uTime, tAnim);
-            gl.uniform1f(sp.u.uGenesisCut, genesisCut);
-            gl.uniform1f(sp.u.uGalaxyBoost, galaxyBoost);
-            gl.uniform1f(sp.u.uTheme, themeIdx);
-            this.bindGather(sp);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.geo.starVbo);
-            gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
-            gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
-            gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 40, 24);
-            gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 28);
-            gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 40, 32);
-            gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 40, 36);
-            gl.drawArrays(gl.POINTS, 0, this.geo.starCount);
-            gl.disableVertexAttribArray(3);
-            gl.disableVertexAttribArray(4);
-            gl.disableVertexAttribArray(5);
-          }
+          if (this.geo.starCount > 0) drawStarBuffer();
         }
 
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);

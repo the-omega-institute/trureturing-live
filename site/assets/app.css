@@ -3895,7 +3895,8 @@ nyx-assistant button[slot="prompt"]:focus-visible {
   clip-path: polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%);
 }
 #survey-crew { display: block; font-size: 11px; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#survey-stage { color: var(--accent); font-size: 11px; }
+#survey-stage { color: var(--accent); font: inherit; padding: 0; border: 0; background: transparent; }
+#survey-stage:enabled { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #survey-result { float: right; font-size: 11px; color: var(--gold); }
 #survey-context { display: block; color: var(--ink-2); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #survey-context:empty { display:none; }
