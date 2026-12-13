@@ -11,13 +11,13 @@
   <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
   <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="stylesheet" href="assets/app.css?v=orbit11">
+  <link rel="stylesheet" href="assets/app.css?v=orbit15">
   <script defer src="assets/i18n.js?v=leanflight2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
-  <script defer src="assets/frontier.js?v=route9"></script>
+  <script defer src="assets/frontier.js?v=route10"></script>
   <script defer src="assets/three-curves.js"></script>
-  <script defer src="assets/gl-engine.js?v=shipdag1"></script>
-  <script type="module" src="assets/app.mjs?v=orbit12"></script>
+  <script defer src="assets/gl-engine.js?v=orbit15"></script>
+  <script type="module" src="assets/app.mjs?v=orbit15"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
@@ -153,7 +153,7 @@
         <!-- Authentic Automated Cultivation Realm Progress + Tactile Sonar / Cinema / Genesis Console -->
         <div class="scene-controls">
           <div id="survey" hidden>
-            <span id="survey-stage"></span>
+            <button id="survey-stage" type="button" disabled></button>
             <span id="survey-result"></span>
             <a id="survey-module" target="_blank" rel="noopener noreferrer"></a>
             <a id="survey-crew" target="_blank" rel="noopener noreferrer"></a>

@@ -623,6 +623,18 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   pointer-events: auto;
 }
 .galaxy-node-card[hidden] { display: none; }
+/* Place detail windows above the survey readout and keep the active card accessible. */
+#research-room[data-layer="ship"] .galaxy-node-card { z-index: 49; }
+#research-room[data-layer="ship"] #galaxy-node-card { z-index: 50; }
+@media (max-width: 700px) {
+  #research-room[data-layer="ship"] .vessel-card {
+    width: min(332px, calc(100% - 24px));
+    max-height: calc(100% - 150px);
+    top: 94px !important;
+  }
+  #research-room[data-layer="ship"] .vc-hero { max-width: 100%; height: auto; }
+  #research-room[data-layer="ship"] .vessel-card .gnc-close { position: sticky; float: right; margin-right: -24px; }
+}
 .galaxy-node-card .gnc-close {
   position: absolute;
   top: 6px;
@@ -687,6 +699,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 }
 
 .holo-3d-canvas {
+  touch-action: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -3825,10 +3838,8 @@ nyx-assistant button[slot="prompt"]:focus-visible {
 #scifi-log-wall { display: flex; }
 #department-panel:not(:has([data-brief="department"][aria-pressed="true"])) > :is(.panel-top-band,.panel-scroll-body),
 #department-panel:has([data-brief="department"][aria-pressed="true"]) #research-brief { display: none; }
-#research-room[data-layer="ship"] :is(.hive-cells, .fui-corner-telemetry, #human-console, #galaxy-back-bar) { display: none; }
-#research-room[data-layer="ship"] .hive-board { cursor: grab; }
-#research-room[data-layer="ship"] .hive-board.is-dragging { cursor: grabbing; }
-#research-room[data-layer="ship"] #holo-3d { touch-action: none; }
+#research-room[data-layer="ship"] :is(.hive-cells, .fui-corner-telemetry, #human-console) { display: none; }
+#research-room.is-galaxy-main :is(#survey-route, #survey) { display: none; }
 #research-room:not([data-layer="ship"]) #survey-route { display: none; }
 #survey-route { position: absolute; inset: 0; pointer-events: none; z-index: 6; text-align: center; color: var(--ink); }
 #survey-route a, #survey-topic {
@@ -3884,7 +3895,8 @@ nyx-assistant button[slot="prompt"]:focus-visible {
   clip-path: polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%);
 }
 #survey-crew { display: block; font-size: 11px; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#survey-stage { color: var(--accent); font-size: 11px; }
+#survey-stage { color: var(--accent); font: inherit; padding: 0; border: 0; background: transparent; }
+#survey-stage:enabled { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #survey-result { float: right; font-size: 11px; color: var(--gold); }
 #survey-context { display: block; color: var(--ink-2); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #survey-context:empty { display:none; }

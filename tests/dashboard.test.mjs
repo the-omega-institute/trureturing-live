@@ -56,8 +56,10 @@ async function boot(options={}){
     return {ok:true,json:async()=>structuredClone(u.endsWith('/live-data/live.json')?responses.live:responses.snapshot)};
   };
   win.setInterval=(callback,ms)=>{intervals.set(ms,callback);return ms;};
-  win.eval(script);await settle();
-  return {dom,win,doc:win.document,responses,tick:async ms=>{intervals.get(ms)?.();await settle();}};
+  // jsdom skips WebGL. Supply the frame's projected objects in interaction tests.
+  const scene=win.eval(script+'\n;({holoCam, shipView, lean4human, truthNebula, truthAtlasFull, galaxyDetail, truthGrowth})');
+  await settle();
+  return {dom,win,doc:win.document,scene,responses,tick:async ms=>{intervals.get(ms)?.();await settle();}};
 }
 
 test('rolling history counts public events once and expires old records',async()=>{
@@ -1596,6 +1598,59 @@ test('a citing proposition opens its real module and the module links back to th
   } finally { dom.window.close(); }
 });
 
+test('Ship routes and current problems share the proposition card and inline reader', async () => {
+  const {dom,win,doc} = await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/frontier.js', import.meta.url), 'utf8'));
+    const api = win.Lean4HumanFrontier;
+    const linked = 'L4H-linked', bare = 'L4H-bare';
+    win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[],
+      problems:[[linked,1,0,'Linked proposition',-1,'','',0],[bare,0,0,'Open problem',-1,'','',0]],
+      mathesis:{papers:[{work:'work',version:2,title:'Related paper',targets:[{problem:linked}]}]}});
+    doc.querySelector('button[data-layer="ship"]').click();
+    const box = doc.querySelector('#inline-browser');
+    const card = doc.querySelector('#galaxy-node-card');
+    const route = doc.querySelector('#survey-route a');
+    const current = doc.querySelector('#survey-module');
+    const crew = doc.querySelector('#survey-crew');
+    const popups = [];
+    win.open = href => popups.push(href);
+    route.href = current.href = api.problemUrl('zh', linked);
+    crew.href = api.contributorUrl('zh', '123');
+    const modified = new win.MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true});
+    route.querySelector('strong').dispatchEvent(modified);
+    assert.equal(modified.defaultPrevented, false);
+    assert.ok(box.hidden && card.hidden);
+    for (const target of [route.querySelector('span'),current]) {
+      target.click();
+      assert.equal(card.hidden, false);
+      assert.match(card.textContent, /Related paper/);
+      assert.equal(box.hidden, true);
+      card.querySelector('.gnc-link').click();
+      assert.equal(box.querySelector('.ib-frame').src, route.href);
+      box.querySelector('[data-ib="close"]').click();
+      assert.equal(card.hidden, false);
+      card.querySelector('.gnc-close').click();
+    }
+    current.href = api.problemUrl('zh', bare);
+    current.click();
+    assert.equal(box.hidden, false);
+    assert.equal(box.querySelector('.ib-frame').src, current.href);
+    assert.equal(card.hidden, true);
+    box.querySelector('[data-ib="close"]').click();
+    win.openLitProblem(1);
+    assert.equal(box.hidden, false);
+    assert.equal(box.querySelector('.ib-frame').src, current.href);
+    box.querySelector('[data-ib="close"]').click();
+    crew.click();
+    assert.equal(box.querySelector('.ib-frame').src, crew.href);
+    const out = new win.MouseEvent('click', {bubbles:true, cancelable:true});
+    box.querySelector('[data-ib-out]').dispatchEvent(out);
+    assert.equal(out.defaultPrevented, false);
+    assert.deepEqual(popups, []);
+  } finally { dom.window.close(); }
+});
+
 test('a Mathesis paper opens its original topic and its version-pinned source', async () => {
   const {dom, win, doc} = await boot();
   try {
@@ -1609,14 +1664,264 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
     const card = doc.querySelector('#galaxy-node-card');
     assert.equal(card.querySelector('a').href,paper.paper_url);
     const sourceButton = [...card.querySelectorAll('button')].find(b => b.textContent.includes('D1/Alpha'));
-    let opened;
-    win.open = href => { opened = href; };
+    const box = doc.querySelector('#inline-browser');
+    const popups = [], requests = [];
+    win.open = href => popups.push(href);
+    win.fetch = async url => {
+      requests.push(url);
+      return {ok:true, text:async () => 'theorem pinned : True := trivial'};
+    };
+    card.querySelector('a').click();
+    assert.equal(box.querySelector('.ib-frame').src, paper.paper_url);
     sourceButton.click();
-    assert.equal(opened,paper.source.url);
+    await settle();
+    assert.deepEqual(popups, []);
+    assert.deepEqual(requests, [`https://raw.githubusercontent.com/${repository}/${revision}/D1/Alpha.lean`]);
+    assert.equal(box.querySelector('.ib-url').textContent, paper.source.url);
+    assert.match(box.querySelector('.ib-native').srcdoc, /theorem pinned/);
+    box.querySelector('[data-ib="back"]').click();
+    assert.equal(box.querySelector('.ib-frame').src, paper.paper_url);
+    box.querySelector('[data-ib="forward"]').click();
+    assert.equal(box.querySelector('[data-ib-out]').href, paper.source.url);
+    box.querySelector('[data-ib="close"]').click();
+    assert.equal(card.hidden, false);
     [...card.querySelectorAll('button')].find(b => b.textContent.includes('Frozen proposition')).click();
     assert.match(card.textContent,/Frozen proposition/);
     assert.ok(card.querySelector('a').href.includes(id));
     [...card.querySelectorAll('button')].find(b => b.textContent.includes('Published paper')).click();
     assert.equal(card.querySelector('a').href,paper.paper_url);
+    win.openMathesisPaper({...paper, paper_url:'javascript:void(0)',
+      source:{module:'D1/Alpha',url:'https://user@example.com/path'}});
+    assert.equal(card.querySelector('a'), null);
+    assert.doesNotMatch(card.textContent, /D1\/Alpha/);
+    assert.match(card.textContent, /Frozen proposition/);
   } finally { dom.window.close(); }
 });
+
+test('cloud packing respects viewport, depth, elapsed time and the active field', async () => {
+  const {win,dom} = await boot();
+  try {
+    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid-3,1,0],radius:1.4+cid*.08}));
+    const layout = (aspect,time,flight=null)=>win.cloudLayout(frames,aspect,.72,time,flight);
+    const wide = layout(1.5,0), narrow=layout(.8,0);
+    const range = (map,axis)=>{
+      const values=[...map.values()].map(c=>c.pivot[axis]+c.offset[axis]);
+      return Math.max(...values)-Math.min(...values);
+    };
+    assert.equal(wide.size,frames.length);
+    assert.ok(range(wide,0)>range(narrow,0));
+    assert.ok(range(wide,1)>7 && range(wide,2)>2);
+    assert.deepEqual(wide,layout(1.5,0));
+    assert.notDeepEqual(wide,layout(1.5,12));
+    const flight = {...frames[2],anchor:[1,2,3],distance:3.4,yaw:.3,pitch:-.2,scale:2.5};
+    const near = layout(1.5,5,flight);
+    assert.equal(near.get(2).scale,2.5);
+    assert.deepEqual([...near.get(2).offset],[0,0,0]);
+    assert.ok([...near.values()].every(v=>v.offset.every(Number.isFinite)));
+    assert.equal(layout(.8,0,null).size,7);
+  } finally { dom.window.close(); }
+});
+
+test('Ship keeps other fields in the viewing frustum at distinct depths and orbits about the hull',async()=>{
+  const {win,dom,scene}=await boot({reduced:true});
+  try {
+    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid,0,0],radius:1.6}));
+    const anchor=[2,-3,4];
+    for (const aspect of [.62,1.5]) for (const yaw of [0,1.6,-2.8]) {
+      const pitch=-.48, distance=aspect<1 ? 2.2 : 3.4, fov=.72;
+      const view={...frames[3],anchor,distance,yaw,pitch,scale:2.7};
+      const layout=win.cloudLayout(frames,aspect,fov,15,view);
+      const {right,up}=win.galaxyViewBasis(yaw,pitch);
+      const back=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
+      const depths=[],radii=[];
+      for (const [cid,c] of layout) {
+        if (cid===view.cid) continue;
+        const rel=c.pivot.map((v,i)=>v+c.offset[i]-anchor[i]);
+        const dot=axis=>axis.reduce((s,v,i)=>s+v*rel[i],0);
+        const depth=distance-dot(back);
+        depths.push(depth);
+        radii.push(frames[cid].radius*c.scale/depth);
+        assert.ok(depth>distance+6 && c.alpha<1 && c.scale>0);
+        assert.ok(Math.abs(dot(right))<depth*Math.tan(fov/2)*aspect);
+        assert.ok(Math.abs(dot(up))<depth*Math.tan(fov/2));
+      }
+      assert.equal(depths.length,6);
+      assert.ok(Math.max(...depths)-Math.min(...depths)>6);
+      assert.ok(Math.max(...radii)>3*Math.min(...radii));
+      const gl={setCamera:(...args)=>{gl.args=args;}};
+      Object.assign(scene.shipView,{yaw:.25,pitch:.15,zoom:1.2});
+      win.followVesselCamera(gl,{pos:anchor},view,900,1200);
+      assert.deepEqual(gl.args,[yaw+.25,pitch+.15,distance*1.2,...anchor,.25]);
+      assert.deepEqual(win.cloudLayout(frames,aspect,fov,15,view),layout);
+    }
+  } finally {dom.window.close();}
+});
+
+test('handover brings the next field into the foreground before the old field recedes',async()=>{
+  const {win,dom,scene}=await boot();
+  try {
+    const frames=[0,1,2].map(cid=>({cid,center:[cid*9,0,0],radius:1.5}));
+    scene.lean4human.survey={route:frames.map(({cid})=>({cid,index:cid}))};
+    scene.holoCam.gl={frontierStars:frames.map(f=>[...f.center,f.cid]),mapSkyPointBase:(x,y,z)=>[x,y,z]};
+    scene.truthNebula.stars=frames.flatMap(({cid})=>[-100,0,100].map(z=>[cid*9000,0,z,cid]));
+    const sample=ms=>{
+      const view=win.flightView(frames,{at:0,to:1,since:0},1200,0,ms);
+      const layout=win.cloudLayout(frames,1.4,.72,0,view);
+      return frames.map(({cid})=>{
+        const c=layout.get(cid);
+        const distance=Math.hypot(...c.pivot.map((v,i)=>v+c.offset[i]-view.anchor[i]));
+        return {distance,scale:c.scale};
+      });
+    };
+    const start=sample(0),middle=sample(2400),end=sample(4800);
+    assert.equal(start[0].distance,0);
+    assert.ok(start[1].distance<start[2].distance);
+    assert.ok(middle[0].distance<2 && middle[1].distance<2);
+    assert.ok(middle[1].scale>start[1].scale);
+    assert.equal(end[1].distance,0);
+    assert.ok(end[0].distance>end[2].distance);
+  } finally {dom.window.close();}
+});
+
+test('flight follows a dense local chord, ignoring isolated points and unrelated fields',async()=>{
+  const {win,dom}=await boot();
+  try {
+    const stars=Array.from({length:60},(_,i)=>[i/100,4,3,1]);
+    stars.push([0,0,0,1],[1,200,90,2]);
+    const lane=win.flightLane(stars,1,[0,0,0]);
+    assert.equal(lane.length,3);
+    assert.ok(lane[0][0]<lane[1][0] && lane[1][0]<lane[2][0]);
+    assert.ok(lane.every(p=>p[1]===4 && p[2]===3));
+    assert.equal(win.flightLane(stars,4,[0,0,0]),null);
+  } finally {dom.window.close();}
+});
+
+test('Ship publishes current-camera hits, enters the real cluster and returns to the same stop', async () => {
+  const {dom,win,doc,scene} = await boot({reduced:true});
+  try {
+    const {holoCam,lean4human,truthNebula,truthAtlasFull,truthGrowth,galaxyDetail} = scene;
+    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
+    win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[],
+      problems:[['L4H-open',0,3,'Open problem',-1,'','',0]]});
+    const cluster = {id:3, name:'Geometry', count:1};
+    const canvas = doc.querySelector('#holo-3d');
+    const pointer = (type,x,y) => canvas.dispatchEvent(new win.PointerEvent(type,{
+      bubbles:true, pointerId:1, pointerType:'mouse', clientX:x, clientY:y
+    }));
+    const tap = (x,y) => { pointer('pointerdown',x,y); pointer('pointerup',x,y); };
+    holoCam.projectedTowers.set('direction',{x:50,y:60,r:30});
+    galaxyDetail.picks = [{kind:'star',x:50,y:60}];
+    win.applyLayer('ship');
+    assert.equal(holoCam.projectedTowers.size,0);
+    assert.equal(galaxyDetail.picks.length,0);
+    Object.assign(truthNebula,{clusters:[cluster],stars:[[10,20,30,3]],projX:[255],projY:[210]});
+    const gl = holoCam.gl = {
+      frontierStars:[[10,20,30,3],[40,50,60,3]],applyGather:p=>p,
+      skyClusters:[{cl:cluster,x:70,y:60,z:0}]
+    };
+    lean4human.survey.route = [{part:1,index:0},{part:2,index:1}];
+    const pair = win.routeFrame(lean4human.survey,lean4human.survey.route[0]);
+    assert.deepEqual([...pair.a],[10,20,30]);
+    assert.deepEqual([...pair.b],[40,50,60]);
+    assert.deepEqual([...pair.mid],[25,35,45]);
+    lean4human.screen={ship:{x:50,y:60,r:34}};
+    holoCam.projectedGalaxies.set(3,{cl:cluster,x:250,y:200,lx:245,ly:205});
+    holoCam.dagVisible=true;
+    assert.equal(win.projectedDagNode(255,210,5).idx,0);
+    assert.equal(win.projectedDagNode(250,200,5),null);
+    lean4human.lit=[{x:262,y:204,r:17,index:0}];
+    assert.equal(win.litHitAt(250,200),null);
+    assert.equal(win.litHitAt(262,204).index,0);
+    pointer('pointermove',50,60);
+    assert.equal(doc.querySelector('#hive-board').style.cursor,'pointer');
+    tap(50,60);
+    assert.equal(doc.querySelector('#vessel-card').hidden,false);
+    doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(doc.querySelector('#vessel-card').hidden,true);
+    const nav = lean4human.survey.nav;
+    nav.since = 100;
+    tap(250,200);
+    assert.equal(truthGrowth.manualFocus.cid,3);
+    assert.equal(win.followingShip(),false);
+    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/飞船/);
+    win.pauseSurveyClock(nav,200,true);
+    win.pauseSurveyClock(nav,4200,true);
+    win.pauseSurveyClock(nav,10200,false);
+    assert.equal(10200-nav.since,100);
+    doc.querySelector('#galaxy-back-btn').click();
+    assert.ok(win.followingShip());
+    assert.equal(lean4human.survey.nav,nav);
+    assert.equal(holoCam.projectedGalaxies.size,0);
+    for (const layer of ['galaxy','ship','station']) {
+      win.applyLayer(layer);
+      assert.deepEqual([...win.frontierWorld(0)],[10,20,30]);
+      assert.equal(win.frontierWorld(8),null);
+      assert.equal(holoCam.dagVisible,false);
+    }
+    assert.equal(lean4human.screen,null);
+    assert.equal(holoCam.projectedGalaxies.size,0);
+  } finally { dom.window.close(); }
+});
+
+for (const layer of ['station', 'galaxy', 'ship']) {
+  test(`${layer} canvas distinguishes taps, slow drags and pinches and ignores controls`, async () => {
+    const {dom, win, doc, scene} = await boot({reduced:true});
+    try {
+      const {holoCam, shipView, lean4human} = scene;
+      const canvas = doc.querySelector('#holo-3d');
+      const board = doc.querySelector('#hive-board');
+      const reader = doc.querySelector('#inline-browser');
+      const pointer = (type, x, id=1, target=canvas) => target.dispatchEvent(new win.PointerEvent(type, {
+        bubbles:true, pointerType:'touch', pointerId:id, clientX:x, clientY:100
+      }));
+      const wheel = target => target.dispatchEvent(new win.WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:100}));
+      const reset = target => target.dispatchEvent(new win.MouseEvent('dblclick', {bubbles:true}));
+      const camera = () => layer === 'ship' ? [shipView.yaw, shipView.zoom] : [holoCam.targetYaw, holoCam.targetDist];
+      win.eval(await readFile(new URL('../site/assets/frontier.js', import.meta.url), 'utf8'));
+      win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[], problems:[['L4H-test',0,0,'Open problem',-1,'','',0]]});
+      doc.querySelector(`button[data-layer="${layer}"]`).click();
+      lean4human.lit = [{x:100, y:100, r:17, index:0}];
+      const home = camera();
+      pointer('pointerdown', 100);
+      pointer('pointerup', 101);
+      assert.equal(reader.hidden, false);
+      reader.querySelector('[data-ib="close"]').click();
+
+      // Each move is tiny and the release is still over the proposition.
+      pointer('pointerdown', 100);
+      for (let x=101; x<=110; x++) pointer('pointermove', x);
+      pointer('pointerup', 110);
+      assert.equal(reader.hidden, true);
+      assert.notEqual(camera()[0], home[0]);
+      pointer('pointerdown', 100);
+      pointer('pointerdown', 200, 2);
+      pointer('pointermove', 225, 2);
+      pointer('pointerup', 225, 2);
+      pointer('pointerup', 100);
+      assert.ok(camera()[1] < home[1]);
+      assert.equal(reader.hidden, true, 'lifting the stationary finger must not activate a target');
+      const moved = camera();
+      const control = doc.querySelector('#survey-select');
+      pointer('pointerdown', 100, 1, control);
+      assert.equal(board.classList.contains('is-dragging'), false);
+      assert.equal(wheel(control), true);
+      reset(control);
+      assert.deepEqual(camera(), moved);
+      assert.equal(wheel(canvas), false);
+      assert.ok(camera()[1] > moved[1]);
+      reset(canvas);
+      assert.deepEqual(camera(), home);
+
+      for (const cancel of ['pointercancel', 'lostpointercapture', 'blur', 'switch']) {
+        pointer('pointerdown', 100);
+        assert.ok(board.classList.contains('is-dragging'));
+        if (cancel === 'switch') doc.querySelector(`button[data-layer="${layer === 'ship' ? 'station' : 'ship'}"]`).click();
+        else if (cancel === 'blur') win.dispatchEvent(new win.Event('blur'));
+        else pointer(cancel, 100);
+        assert.equal(board.classList.contains('is-dragging'), false, cancel);
+        pointer('pointerup', 100);
+        assert.equal(reader.hidden, true, cancel);
+      }
+    } finally { dom.window.close(); }
+  });
+}
