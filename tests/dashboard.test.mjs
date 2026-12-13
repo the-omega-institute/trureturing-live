@@ -1716,11 +1716,11 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
-test('cloud packing respects viewport, depth, elapsed time and the active field', async () => {
+test('Cosmos cloud packing respects viewport, depth and elapsed time', async () => {
   const {win,dom} = await boot();
   try {
     const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid-3,1,0],radius:1.4+cid*.08}));
-    const layout = (aspect,time,flight=null)=>win.cloudLayout(frames,aspect,.72,time,flight);
+    const layout = (aspect,time)=>win.cloudLayout(frames,aspect,.72,time);
     const wide = layout(1.5,0), narrow=layout(.8,0);
     const range = (map,axis)=>{
       const values=[...map.values()].map(c=>c.pivot[axis]+c.offset[axis]);
@@ -1731,73 +1731,127 @@ test('cloud packing respects viewport, depth, elapsed time and the active field'
     assert.ok(range(wide,1)>7 && range(wide,2)>2);
     assert.deepEqual(wide,layout(1.5,0));
     assert.notDeepEqual(wide,layout(1.5,12));
-    const flight = {...frames[2],anchor:[1,2,3],distance:3.4,yaw:.3,pitch:-.2,scale:2.5};
-    const near = layout(1.5,5,flight);
-    assert.equal(near.get(2).scale,2.5);
-    assert.deepEqual([...near.get(2).offset],[0,0,0]);
-    assert.ok([...near.values()].every(v=>v.offset.every(Number.isFinite)));
-    assert.equal(layout(.8,0,null).size,7);
   } finally { dom.window.close(); }
 });
 
-test('Ship keeps other fields in the viewing frustum at distinct depths and orbits about the hull',async()=>{
-  const {win,dom,scene}=await boot({reduced:true});
+test('Ship groups related fields in fixed 3D space regardless of input order',async()=>{
+  const {win,dom}=await boot();
   try {
-    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid,0,0],radius:1.6}));
-    const anchor=[2,-3,4];
-    for (const aspect of [.62,1.5]) for (const yaw of [0,1.6,-2.8]) {
-      const pitch=-.48, distance=aspect<1 ? 2.2 : 3.4, fov=.72;
-      const view={...frames[3],anchor,distance,yaw,pitch,scale:2.7};
-      const layout=win.cloudLayout(frames,aspect,fov,15,view);
-      const {right,up}=win.galaxyViewBasis(yaw,pitch);
-      const back=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
-      const depths=[],radii=[];
-      for (const [cid,c] of layout) {
-        if (cid===view.cid) continue;
-        const rel=c.pivot.map((v,i)=>v+c.offset[i]-anchor[i]);
-        const dot=axis=>axis.reduce((s,v,i)=>s+v*rel[i],0);
-        const depth=distance-dot(back);
-        depths.push(depth);
-        radii.push(frames[cid].radius*c.scale/depth);
-        assert.ok(depth>distance+6 && c.alpha<1 && c.scale>0);
-        assert.ok(Math.abs(dot(right))<depth*Math.tan(fov/2)*aspect);
-        assert.ok(Math.abs(dot(up))<depth*Math.tan(fov/2));
+    const frames=Array.from({length:7},(_,cid)=>({cid,center:[cid,0,0],radius:1}));
+    const links=[[0,1,0,120],[2,1,10,3],[2,3,2,0]];
+    const map=win.shipCloudLayout(frames,links);
+    assert.deepEqual(map,win.shipCloudLayout([...frames].reverse(),[...links].reverse()));
+    const center=(m,i)=>m.get(i).offset.map((v,k)=>v+frames[i].center[k]);
+    const distance=(m,i,j)=>Math.hypot(...center(m,i).map((v,k)=>v-center(m,j)[k]));
+    assert.ok(distance(map,0,1)<distance(map,0,6));
+    const changed=win.shipCloudLayout(frames,[[0,6,120,0]]);
+    assert.ok(distance(changed,0,6)<distance(changed,0,1));
+    assert.notDeepEqual(map.get(0).normal,map.get(1).normal);
+    for(const i of map.keys()) {
+      for(const j of map.keys()) if(i!==j) assert.ok(distance(map,i,j)>=1.99);
+      assert.equal(map.get(i).scale,1);
+      const {normal,basis}=map.get(i);
+      assert.ok(basis.slice(3,6).every((v,k)=>Math.abs(v-normal[k])<1e-6));
+      for(const offset of [0,3,6]) assert.ok(Math.abs(Math.hypot(...basis.slice(offset,offset+3))-1)<1e-6);
+    }
+    for(const axis of [0,1,2]){
+      const coords=frames.map(f=>center(map,f.cid)[axis]);
+      assert.ok(Math.max(...coords)-Math.min(...coords)>2);
+    }
+    assert.ok(Number.isFinite(distance(win.shipCloudLayout(frames,[]),0,1)));
+  } finally {dom.window.close();}
+});
+
+test('Ship flies through stationary stars and pans only on the crossing',async()=>{
+  const {win,dom,scene}=await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
+    win.applyLayer('ship');
+    const {holoCam,lean4human,truthNebula,shipView}=scene;
+    const clusters=[0,1,2].map(id=>({id,center:[id*9000,0,0]}));
+    const route=clusters.map(({id})=>({cid:id,index:id}));
+    const nav={at:0,to:null,since:100};
+    Object.assign(lean4human,{survey:{route,nav},patrol:route});
+    Object.assign(truthNebula,{loaded:true,clusters,clusterLinks:[[0,1,35,10]],
+      stars:clusters.flatMap(({id})=>[-300,0,300].map(x=>[id*9000+x,0,0,id]))});
+    let entries,camera;
+    const gl=holoCam.gl={fovY:.72,cssH:800,frontierStars:clusters.map(({id})=>[id*9,0,0,id]),
+      skyClusters:clusters.map(cl=>({cl})),mapSkyPointBase:(x,y,z)=>[x,y,z],
+      setGather:rows=>{entries=rows;},applyGather:(p,id)=>p.map((v,i)=>v+entries.find(e=>e.cid===id).offset[i]),
+      setVesselCrew:()=>({lamp:[0,0,0],stern:1,dock:[0,0,0]}),aimPoint:p=>p,
+      project:()=>null,setCamera:(...args)=>{camera=args;}};
+    const sample=ms=>{
+      win.stepGalaxyGather(null,.1,ms<4000 ? .7 : 1.6,ms/1000);
+      const pose=win.stepVessel(ms,.016,false,1200,800,1200);
+      win.followVesselCamera(gl,pose,900,1200);
+      return {pos:pose.pos,stars:route.map(s=>win.frontierWorld(s.index)),camera};
+    };
+    const a=sample(100),b=sample(8500);
+    assert.notDeepEqual(a.pos,b.pos);
+    assert.deepEqual(a.camera,b.camera);
+    nav.to=1;nav.since=8500;
+    const middle=sample(10900),end=sample(13300);
+    for (const frame of [b,middle,end]) assert.deepEqual(frame.stars,a.stars);
+    assert.notDeepEqual(end.camera,b.camera);
+    assert.notDeepEqual(end.camera[7],b.camera[7]);
+    const midNormal=b.camera[7].map((v,i)=>v+end.camera[7][i]);
+    assert.ok(middle.camera[7].every((v,i)=>Math.abs(v-midNormal[i]/Math.hypot(...midNormal))<1e-6));
+    b.pos.forEach((v,i)=>assert.ok(Math.abs(middle.pos[i]-(v+end.pos[i])/2)<1e-6));
+    Object.assign(shipView,{yaw:.25,pitch:.15,zoom:1.2});
+    const rotated=sample(13300);
+    assert.deepEqual(rotated.stars,a.stars);
+    assert.notDeepEqual(rotated.camera,end.camera);
+  } finally {dom.window.close();}
+});
+
+test('Ship camera looks down on the target plane throughout manual orbit',async()=>{
+  const {win,dom,scene}=await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/gl-engine.js',import.meta.url),'utf8'));
+    const gl=Object.create(win.TrureGL.prototype);
+    for(const name of ['viewMat','projMat','viewProj']) gl[name]=new Float32Array(16);
+    gl.camPos=new Float32Array(3);
+    for(const [cssW,cssH] of [[390,422],[1440,900]]) {
+      Object.assign(gl,{cssW,cssH});
+      gl.setCamera(0,0,4,0,0,0);
+      for(const slope of [-.75,.75]) for(const yaw of [0,1.6,-2.7]) for(const pitch of [-.65,0,.65]){
+        Object.assign(scene.shipView,{yaw,pitch});
+        const normal=[slope,.8,0].map(v=>v/Math.hypot(slope,.8));
+        const pos=normal.map(v=>v*1.5);
+        const stops=[[0,0,-1],[0,0,1]];
+        win.followVesselCamera(gl,{pos,bounds:[pos,...stops],normal,transit:0},cssW,cssW);
+        const ship=gl.project(...pos);
+        for(const p of stops.map(s=>gl.project(...s))){
+          assert.ok(p.x>0 && p.x<cssW && p.y>ship.y && p.y<cssH);
+        }
       }
-      assert.equal(depths.length,6);
-      assert.ok(Math.max(...depths)-Math.min(...depths)>6);
-      assert.ok(Math.max(...radii)>3*Math.min(...radii));
-      const gl={setCamera:(...args)=>{gl.args=args;}};
-      Object.assign(scene.shipView,{yaw:.25,pitch:.15,zoom:1.2});
-      win.followVesselCamera(gl,{pos:anchor},view,900,1200);
-      assert.deepEqual(gl.args,[yaw+.25,pitch+.15,distance*1.2,...anchor,.25]);
-      assert.deepEqual(win.cloudLayout(frames,aspect,fov,15,view),layout);
     }
   } finally {dom.window.close();}
 });
 
-test('handover brings the next field into the foreground before the old field recedes',async()=>{
+test('Ship scans the actual route in world space independently of the hull position',async()=>{
   const {win,dom,scene}=await boot();
   try {
-    const frames=[0,1,2].map(cid=>({cid,center:[cid*9,0,0],radius:1.5}));
-    scene.lean4human.survey={route:frames.map(({cid})=>({cid,index:cid}))};
-    scene.holoCam.gl={frontierStars:frames.map(f=>[...f.center,f.cid]),mapSkyPointBase:(x,y,z)=>[x,y,z]};
-    scene.truthNebula.stars=frames.flatMap(({cid})=>[-100,0,100].map(z=>[cid*9000,0,z,cid]));
-    const sample=ms=>{
-      const view=win.flightView(frames,{at:0,to:1,since:0},1200,0,ms);
-      const layout=win.cloudLayout(frames,1.4,.72,0,view);
-      return frames.map(({cid})=>{
-        const c=layout.get(cid);
-        const distance=Math.hypot(...c.pivot.map((v,i)=>v+c.offset[i]-view.anchor[i]));
-        return {distance,scale:c.scale};
-      });
-    };
-    const start=sample(0),middle=sample(2400),end=sample(4800);
-    assert.equal(start[0].distance,0);
-    assert.ok(start[1].distance<start[2].distance);
-    assert.ok(middle[0].distance<2 && middle[1].distance<2);
-    assert.ok(middle[1].scale>start[1].scale);
-    assert.equal(end[1].distance,0);
-    assert.ok(end[0].distance>end[2].distance);
+    win.eval(await readFile(new URL('../site/assets/three-curves.js',import.meta.url),'utf8'));
+    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
+    const survey={route:[{index:0,part:1},{index:1,part:2}]};
+    const gl=scene.holoCam.gl={cssW:800,cssH:500,applyGather:p=>p,
+      frontierStars:[[0,0,0,1],[1,0,0,1]],mapSkyPoint:(x,y,z)=>[x,y,z],
+      project:(x,y)=>({x:400+x*100,y:200-y*100,s:100})};
+    scene.holoCam.galaxyFootprints=new Map();
+    Object.assign(scene.truthNebula,{stars:[[200,0,0,1],[900,0,0,1]],edges:[[0,1]]});
+    let beam;
+    const ctx={save(){},restore(){},beginPath(){},moveTo(){},closePath(){},stroke(){},fill(){},arc(){},fillRect(){},
+      lineTo(){},createLinearGradient:(x,y,u,v)=>{beam={x,y,u,v};return {addColorStop(){}};}};
+    const scan=(x,part)=>win.drawSurveySweep(ctx,gl,survey,{
+      target:survey.route[part-1],hold:.48,holding:true,beam:1,transit:0,lamp:[x,.5,0]
+    },0,false,'#abcdef',false);
+    assert.equal(scan(-1,1),1);
+    assert.deepEqual(beam,{x:300,y:150,u:447,v:200});
+    assert.equal(scan(1,1),1);
+    assert.deepEqual(beam,{x:500,y:150,u:447,v:200});
+    assert.equal(scan(1,2),2);
+    assert.equal(survey.scan.edges.length,1);
   } finally {dom.window.close();}
 });
 
