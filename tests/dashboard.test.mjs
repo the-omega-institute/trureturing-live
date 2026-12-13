@@ -751,6 +751,8 @@ test('opening a galaxy flies the camera to it as the main view; growth details u
     assert.equal(win.growthInsetAllowed(view()),true,'the panorama supports the side window');
     assert.equal(win.growthInsetAllowed(view({layer:'galaxy'})),true);
     assert.equal(win.growthInsetAllowed(view({layer:'station'})),false,'the station view is left alone');
+    assert.equal(win.growthInsetAllowed(view({layer:'ship'})),false,'Ship never opens the automatic magnifier');
+    assert.equal(win.galaxyCameraAllowed('manual',view({layer:'ship'})),true);
     assert.equal(win.growthInsetAllowed(view({manual:true})),false,'an opened galaxy is not disturbed');
     assert.equal(win.growthInsetAllowed(view({focusedDepartment:'research'})),false);
     for(const [w,h] of [[1140,900],[390,420]]){
@@ -1793,6 +1795,39 @@ test('flight follows a dense local chord, ignoring isolated points and unrelated
     assert.ok(lane[0][0]<lane[1][0] && lane[1][0]<lane[2][0]);
     assert.ok(lane.every(p=>p[1]===4 && p[2]===3));
     assert.equal(win.flightLane(stars,4,[0,0,0]),null);
+  } finally {dom.window.close();}
+});
+
+test('Ship switches routes inside the readout without a native popup',async()=>{
+  const {win,doc,scene,dom}=await boot();
+  try {
+    win.applyLayer('ship');
+    const survey=scene.lean4human.survey={route:['A','B','C'].flatMap((name,i)=>
+      [1,2].map(part=>({part,index:2*i+part-1,theme:{zh:'航线'+name,en:name}}))),
+      nav:{at:1,to:null,since:10},lit:new Set([0,2,4])};
+    win.syncSurveyOptions(survey,0);
+    const control=doc.querySelector('#survey #survey-select');
+    const options=doc.querySelector('#survey-options');
+    assert.equal(control.tagName,'BUTTON');
+    assert.equal(options.children.length,3);
+    control.click();
+    assert.equal(doc.activeElement,options.children[0]);
+    const key=key=>doc.activeElement.dispatchEvent(new win.KeyboardEvent('keydown',{key,bubbles:true}));
+    key('ArrowDown');
+    assert.equal(doc.activeElement,options.children[2]);
+    key('Escape');
+    assert.ok(options.hidden);
+    assert.equal(doc.activeElement,control);
+    assert.equal(survey.nav.at,1);
+    control.click();
+    options.children[1].click();
+    assert.ok(options.hidden);
+    assert.equal(survey.nav.at,2);
+    assert.equal(survey.lit.has(2),false);
+    assert.match(control.textContent,/航线B/);
+    control.click();
+    win.applyLayer('station');
+    assert.ok(options.hidden);
   } finally {dom.window.close();}
 });
 
