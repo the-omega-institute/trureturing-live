@@ -3408,7 +3408,6 @@ const holoCam = {
   raf: 0,
   gl: null,
   glFailed: false,
-  stars: [],
   sparks: [],
   matrixCols: [],
   pulses: [],
@@ -3821,25 +3820,7 @@ function frontierForEngine() {
 
 function frontierWorld(index) {
   const s = holoCam.gl.frontierStars?.[index];
-  const marker = followingShip() && lean4human.survey?.markers?.get(index);
-  if (marker) return marker;
-  if (s && followingShip() && surveyAtlasReady()) {
-    const center = surveyCenter(s[3]);
-    const old = skyCluster(s[3]);
-    // Ledger markers retain their relative offsets, independent of the DAG edges.
-    if (center && old) return [center[0]+s[0]-old.x, center[1]+s[1]-old.y, center[2]+s[2]-old.z];
-  }
   return s ? holoCam.gl.applyGather([s[0], s[1], s[2]], s[3]) : null;
-}
-
-function surveyAtlasReady() {
-  return truthAtlasFull.loaded && truthAtlasFull.data.truth_release_digest === truthNebula.release &&
-    truthAtlasFull.data.counts.truth_nodes === truthNebula.counts?.truth_nodes;
-}
-
-function surveyCenter(cid) {
-  const center = truthAtlasFull.data?.centers[cid];
-  return center && holoCam.gl.mapAtlasPoint(...center.map(v => v/1000));
 }
 
 const skyCluster = cid => holoCam.gl?.skyClusters?.find(c => c.cl.id === cid) || null;
@@ -3859,8 +3840,7 @@ function vesselStation(target, mesh, scale) {
   const star = frontierWorld(target.index);
   if (!star) return null;
   const sc = skyCluster(target.cid);
-  const centre = followingShip() && surveyAtlasReady() ? surveyCenter(target.cid)
-    : sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
+  const centre = sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
   const flat = unit3([star[0] - centre[0], 0, star[2] - centre[2]]);
   const out = unit3([flat[0] * 0.38, 1, flat[2] * 0.38]);
   const gap = mesh.nose * scale + 1.25;
@@ -4322,6 +4302,11 @@ function litHitAt(lx, ly) {
     const d = Math.hypot(lx - p.x, ly - p.y);
     if (d < Math.max(8, p.r + 5) && d < bestD) { best = p; bestD = d; }
   }
+  if (best && bestD > 7) {
+    for (const g of holoCam.projectedGalaxies.values()) {
+      if (Math.hypot(lx-g.x, ly-g.y) < bestD) return null;
+    }
+  }
   return best;
 }
 
@@ -4505,7 +4490,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.arc(star.x, star.y, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (!picked) {
+    if (!picked && !followingShip()) {
       const lines = frontierTargetLines(pose.target);
       ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
       const tw = Math.max(...lines.map(s => ctx.measureText(s).width)) + 18;
@@ -4550,7 +4535,8 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
     const capY = Math.max(140, ship.y - ship.s * pose.scale * pose.stern - 24);
     // The name plate gives way while the ship passes the Akasha Eye.
     const eye = holoWorld.direction && gl.project(holoWorld.direction.x, holoWorld.direction.y, holoWorld.direction.z);
-    const room = eye ? clamp01((Math.hypot(capX - eye.x, capY - eye.y) - 150) / 60) : 1;
+    const room = followingShip() && (w < 680 || capY < h*.15 + 74) ? 0
+      : eye ? clamp01((Math.hypot(capX - eye.x, capY - eye.y) - 150) / 60) : 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
@@ -5774,6 +5760,22 @@ function galaxyNodeKey(pick) {
   return pick.kind === 'star' ? `s${pick.idx}` : `n${pick.module}`;
 }
 
+// Reuse the frame's projected DAG. The row index also addresses its details and proof edges.
+function projectedDagNode(x, y, radius) {
+  for (const g of holoCam.projectedGalaxies.values()) {
+    if (Math.hypot(x-g.x,y-g.y) <= 6 || Math.hypot(x-g.lx,y-g.ly) <= 6) return null;
+  }
+  const {stars,projX,projY} = truthNebula;
+  let idx = -1, best = radius * radius;
+  for (let i=0; i<stars.length; i++) {
+    const d = (projX[i]-x)**2 + (projY[i]-y)**2;
+    if (d < best) { idx = i; best = d; }
+  }
+  if (idx === -1) return null;
+  const [nx,ny,nz,cid] = stars[idx];
+  return { kind:'star', idx, cid, nx:nx/1000, ny:ny/1000, nz:nz/1000, x:projX[idx], y:projY[idx] };
+}
+
 function pickGalaxyNode(picks, x, y, radius = GALAXY_NODE_PICK_PX) {
   let best = null;
   let bestD = radius;
@@ -6986,6 +6988,7 @@ function drawGrowthObservations(events, projected, w, h, now, isLight, scene) {
 }
 
 function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, nowMs) {
+  holoCam.dagVisible = false;
   if (!truthNebula.loaded || !truthNebula.stars.length) return;
   const useGLSky = Boolean(holoCam.gl);
   const skyVis = useGLSky ? Math.max(0, Math.min(1.15, holoCam.galaxyAlpha)) : 1.0;
@@ -7144,7 +7147,7 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
       const s = stars[i];
       const hasGrowth = Boolean(recentBucket(s[3])?.count);
       let nx = s[0] / 1000, ny = s[1] / 1000, nz = s[2] / 1000;
-      if (hasGrowth && !quiet) {
+      if (!useGLSky && hasGrowth && !quiet) {
         const cl = clProj.get(s[3])?.cl;
         if (cl && cl.name !== 'Other') {
           const gen = s[4] / 100;
@@ -7163,6 +7166,7 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
     }
     // Where each named galaxy's stars lie on screen, so a click anywhere on its band opens it.
     holoCam.galaxyFootprints = galaxyFootprints(stars, projX, projY, clusters, w, h);
+    holoCam.dagVisible = useGLSky && holoCam.galaxyMainCid == null;
   }
 
   ctx.save();
@@ -7758,22 +7762,9 @@ function triggerScanSweep() {
 }
 
 function initHoloParticles() {
-  if (holoCam.stars.length) return;
+  if (holoCam.sparks.length) return;
   let seed = 4242;
   const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-  for (let i = 0; i < 220; i++) {
-    const theta = rand() * Math.PI * 2;
-    const phi = (rand() - 0.15) * Math.PI * 0.62;
-    const rad = 28 + rand() * 18;
-    holoCam.stars.push({
-      x: Math.cos(theta) * Math.cos(phi) * rad,
-      y: Math.sin(phi) * rad + 4,
-      z: Math.sin(theta) * Math.cos(phi) * rad,
-      r: rand() > 0.85 ? 1.45 : 0.75,
-      a: 0.22 + rand() * 0.62,
-      cyan: i % 5 === 0
-    });
-  }
   for (let i = 0; i < 55; i++) {
     holoCam.sparks.push({
       x: (rand() - 0.5) * 14.5,
@@ -9177,29 +9168,14 @@ function surveyStatus(message) {
   $('#survey-progress').hidden = true;
 }
 
-function fieldBearing(cid) {
-  const center = surveyAtlasReady() && surveyCenter(cid);
-  return center ? Math.atan2(center[0], 9 + center[2]) : skyCluster(cid)?.faceYaw ?? 0;
-}
-
-// These are ledger waypoints in the field's local frame. They do not move DAG nodes.
-function placeSurveyStops(survey, aspect) {
-  const key = [surveyAtlasReady(),aspect].join('/');
-  if (key === survey.markerKey) return;
-  survey.markerKey = key;
-  survey.markers = new Map();
-  for (const item of survey.route) {
-    if (!item.stop) continue;
-    const cluster = skyCluster(item.cid);
-    const center = surveyAtlasReady() ? surveyCenter(item.cid) : cluster && [cluster.x,cluster.y,cluster.z];
-    if (!center) continue;
-    const yaw = fieldBearing(item.cid);
-    const offset = (item.part===1 ? -1 : 1) * Math.min(2.8,aspect*2.28);
-    const point = new StationCurves.Vector3(...center);
-    point.addScaledVector(new StationCurves.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),offset);
-    point.addScaledVector(new StationCurves.Vector3(Math.sin(yaw),-.12,Math.cos(yaw)), -offset*.39);
-    survey.markers.set(item.index,point.toArray());
-  }
+// Look along the existing pair's horizontal normal; the camera moves, never the stars.
+function routeFrame(survey, item) {
+  const first = survey.route.indexOf(item) - item.part + 1;
+  const a = frontierWorld(survey.route[first].index);
+  const b = frontierWorld(survey.route[first+1].index);
+  if (!a || !b) return null;
+  return { a, b, yaw: Math.atan2(a[2] - b[2], b[0] - a[0]),
+    mid: a.map((v,i) => (v+b[i])/2), span: Math.hypot(...a.map((v,i) => v-b[i])) };
 }
 
 const surveySelect = $('#survey-select');
@@ -9213,9 +9189,7 @@ surveySelect.addEventListener('change', () => {
 
 function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
   const {target,hold,holding,beam,transit} = pose;
-  const start = survey.nav.at - survey.route[survey.nav.at].part + 1;
-  const origin = survey.markers.get(survey.route[start].index);
-  const other = survey.markers.get(survey.route[start+1].index);
+  const { a: origin, b: other } = routeFrame(survey, target);
   const a = new StationCurves.Vector3(...origin);
   const forward = new StationCurves.Vector3(...other).sub(a);
   const reach = forward.length();
@@ -9230,10 +9204,11 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
   ctx.save();
   if (!light) ctx.globalCompositeOperation='lighter';
   ctx.strokeStyle=ctx.fillStyle=ice;
-  if (surveyAtlasReady()) {
-    const atlas=truthAtlasFull.data;
-    if (survey.scan?.origin !== origin || survey.scan.atlas !== atlas) {
-      survey.scan = {origin,atlas,...frontierApi().surveySweep(atlas,origin,reach*1.29,(...p)=>gl.mapAtlasPoint(...p))};
+  if (truthNebula.stars.length) {
+    const key = [target.theme?.en, ...origin, ...other].join('/');
+    if (survey.scan?.key !== key || survey.scan.stars !== truthNebula.stars) {
+      survey.scan = {key,stars:truthNebula.stars,...frontierApi().surveySweep(
+        truthNebula, origin, reach*1.29, (...p)=>gl.mapSkyPoint(...p))};
     }
     const {nodes,edges} = survey.scan;
     // Draw newly reached stars most strongly, preserving a quieter trail behind the front.
@@ -9244,7 +9219,7 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
       count++;
       const p = node.p = gl.project(...node.xyz);
       if (!p || p.x<0 || p.x>gl.cssW || p.y<0 || p.y>gl.cssH) continue;
-      const cid = atlas.nodes[node.id * 5 + 3];
+      const cid = truthNebula.stars[node.id][3];
       holoCam.galaxyFootprints.get(cid)?.pts.push([p.x,p.y]);
       const heat = Math.max(0,1-(radius-node.distance)/.56);
       const r = (small ? .6 : 1) * (.95+Math.min(1,node.degree*.13)+heat*1.4);
@@ -9393,7 +9368,10 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   const start = current - target.part + 1;
   const stops = survey.route.slice(start, start+2);
   if (!target.part) { box.hidden = true; return; }
-  const points = stops.map(stop => gl.project(...survey.markers.get(stop.index)));
+  const points = stops.map(stop => {
+    const world = frontierWorld(stop.index);
+    return world && gl.project(...world);
+  });
   if (points.some(p=>!p)) { box.hidden = true; return; }
   const [a,b] = points;
   points.forEach((p, i) => lean4human.lit.push({ x: p.x, y: p.y, r: 17, index: stops[i].index }));
@@ -9420,7 +9398,7 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   const gold = themeIdx===2 ? '#985909' : '#ffd17e';
   const blue = themeIdx===2 ? '#126581' : themeIdx===1 ? '#8aff99' : '#75e5ff';
   const count = drawSurveySweep(ctx,gl,survey,pose,time,small,blue,themeIdx===2);
-  const detail = pose.holding && surveyAtlasReady() ? L('星图扫描 '+count+' 节点','Scanning · '+count+' nodes') : '';
+  const detail = pose.holding && count ? L('星图扫描 '+count+' 节点','Scanning · '+count+' nodes') : '';
   const caption = [verb,(!small || !detail) && stopName,detail].filter(Boolean).join(' · ');
   if (action.textContent !== caption) action.textContent = caption;
   title.style.left = width/2+'px';
@@ -9508,6 +9486,7 @@ function followingShip() {
 }
 
 function clearSceneTargets() {
+  holoCam.dagVisible = false;
   lean4human.screen = null;
   lean4human.lit = [];
   holoCam.projectedTowers.clear();
@@ -9554,79 +9533,29 @@ function drawSurveyWake(ctx,gl,pose,ice) {
   ctx.restore();
 }
 
-// Survey and panorama have different layouts. Publish only current-camera hits
-// and use the shared cluster id, never a full-atlas offset as a sample index.
-function projectSurveyTargets(gl, pose, width, height) {
-  const ship = gl.project(...pose.pos);
-  lean4human.screen = {
-    ship: ship && { x: ship.x, y: ship.y, r: Math.max(34, ship.s * pose.scale * pose.stern * .85) }
-  };
-  const atlas = surveyAtlasReady() && truthAtlasFull.data;
-  for (const cl of truthNebula.clusters) {
-    if (cl.name === 'Other') continue;
-    const sky = skyCluster(cl.id);
-    const center = atlas ? surveyCenter(cl.id) : sky && [sky.x, sky.y, sky.z];
-    const p = center && gl.project(...center);
-    if (!p) continue;
-    holoCam.projectedGalaxies.set(cl.id, { cl, x:p.x, y:p.y, lx:p.x, ly:p.y, col:galaxyInk(cl.id, false) });
-    holoCam.galaxyFootprints.set(cl.id, { x0:0, x1:width, y0:0, y1:height, pts:[] });
-  }
-  // Bound the cost even on the full atlas. Include the actual scan below.
-  const count = atlas ? atlas.nodes.length / 5 : truthNebula.stars.length;
-  const step = Math.max(1, Math.ceil(count / 1200));
-  for (let i = 0; i < count; i += step) {
-    const row = atlas ? atlas.nodes : truthNebula.stars[i];
-    const k = atlas ? i * 5 : 0;
-    const cid = row[k + 3];
-    const footprint = holoCam.galaxyFootprints.get(cid);
-    if (!footprint) continue;
-    const x = row[k]/1000, y = row[k+1]/1000, z = row[k+2]/1000;
-    const p = gl.project(...(atlas ? gl.mapAtlasPoint(x,y,z) : gl.mapSkyPoint(x,y,z,cid)));
-    if (p && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height) footprint.pts.push([p.x,p.y]);
-  }
+// Fit the existing orbital camera to the two ledger positions. A change of
+// topic follows the same interpolation as the vessel's transit.
+function followVesselCamera(gl, pose, width, w, h, time) {
+  const survey = lean4human.survey;
+  const from = survey.route[survey.nav.at];
+  const a = from.part && routeFrame(survey,from);
+  const b = pose.target.part && routeFrame(survey,pose.target);
+  const transit = from.theme !== pose.target.theme ? Math.sin(Math.PI * pose.transit) : 0;
+  const turn = a && b ? b.yaw-a.yaw : 0;
+  const yaw = (a?.yaw || 0) + Math.atan2(Math.sin(turn), Math.cos(turn))*pose.transit;
+  const aim = a && b ? a.mid.map((v,i)=>v+(b.mid[i]-v)*pose.transit) : [...pose.pos];
+  aim[1] += a && b ? (width < 680 ? .62 : .86) + .45*Math.sin(Math.PI*pose.transit) : -1.31;
+  const span = a && b ? a.span + (b.span-a.span)*pose.transit : 0;
+  const base = (width/h < 1.05 ? 9.5 : 13.8) * Math.max(1, pose.stern * pose.scale / 1.3);
+  const distance = Math.max(base, (span + 3) / (2 * Math.tan(gl.fovY/2) * width/h));
+  gl.setCamera(yaw + .14*Math.sin(time*.16) + shipView.yaw,
+    .32 + .05*Math.sin(time*.31) + .18*transit + shipView.pitch,
+    distance * shipView.zoom * (1 + .42 * transit), ...aim, 1-width/w);
 }
 
-function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
-  gl.setGather([]);
-  clearSceneTargets();
-  const panel = $('#scifi-log-wall').getBoundingClientRect();
-  const width = w > 980 && panel.left > w*.45 && !$('#research-room').classList.contains('is-hud-zen') ? panel.left-12 : w;
+function drawSurveyOverlay(gl, ctx, width, h, pose, themeIdx, time) {
   const survey = lean4human.survey;
-  if (survey) placeSurveyStops(survey,width/h);
-  const pose = stepVessel(nowMs, stepDt, false, w, h, w);
-  holoCam.vesselPose = pose;
-  if (!pose) {
-    surveyStatus(lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
-      : L('Lean4Human 巡航数据不可用', 'Lean4Human patrol unavailable'));
-    return;
-  }
-  const craft = stepLaunch(nowMs, pose);
-  holoCam.vesselCraft = craft;
-  const time = pose.still ? 0 : nowMs / 1000;
-  const radius = pose.stern * pose.scale;
-  const aim = new StationCurves.Vector3(...pose.pos);
-  const originItem = survey.route[survey.nav.at];
-  const origin = fieldBearing(originItem.cid);
-  const turn = fieldBearing(pose.target.cid) - origin;
-  const yaw = origin + Math.atan2(Math.sin(turn), Math.cos(turn)) * pose.transit + .14*Math.sin(time*.16) + shipView.yaw;
-  const crossing = originItem.theme !== pose.target.theme;
-  const transit = crossing ? Math.sin(Math.PI * pose.transit) : 0;
-  const mid = item => {
-    const start = survey.route.indexOf(item) - item.part + 1;
-    const points = survey.route.slice(start,start+2).map(p=>survey.markers.get(p.index));
-    return new StationCurves.Vector3(...points[0]).lerp(new StationCurves.Vector3(...points[1]),.5);
-  };
-  if (pose.target.part) {
-    aim.copy(mid(originItem)).lerp(mid(pose.target),pose.transit);
-    aim.y += (w <= 700 ? .56 : .84) + .45*Math.sin(Math.PI*pose.transit);
-  } else aim.y -= 1.31;
-  const distance = (w/h < 1.05 ? 9.5 : 13.8) * Math.max(1, radius / 1.3) * (1 + .42 * transit);
-  gl.setCamera(yaw, .32 + .05*Math.sin(time*.31) + .18*transit + shipView.pitch,
-    distance * shipView.zoom, aim.x, aim.y, aim.z, 1-width/w);
-  gl.render({t:holoCam.time, themeIdx, entities:[], quiet:pose.still, stationAlpha:0, galaxyAlpha:1, galaxyBoost:1,
-    fullAtlasAlpha:surveyAtlasReady() ? 1 : 0, galaxyFocused:true, detailLevel:!renderBudget.compact, survey:true, vessel:pose, craft:craft ? [craft] : []});
-  ctx.clearRect(0,0,w,h);
-  projectSurveyTargets(gl, pose, width, h);
+  const crossing = survey.route[survey.nav.at].theme !== pose.target.theme;
   const {target, hold, beam, holding} = pose;
   const recorded = !!target.status && holding && hold >= .35;
   if (recorded) survey.lit.add(target.index);
@@ -9635,11 +9564,10 @@ function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
     : L('○ 待攻克','○ OPEN');
   const field = survey.fields.get(target.cid);
   const totals = L(`已解决 ${field.settled} · 待证 ${field.open}`, `${field.settled} settled · ${field.open} open`);
-  const atlas = surveyAtlasReady() && truthAtlasFull.data.counts;
-  const graph = atlas ? L(`DAG · ${atlas.truth_nodes.toLocaleString()} 节点 · ${atlas.rendered_edges.toLocaleString()} 边`,
-    `DAG · ${atlas.truth_nodes.toLocaleString()} nodes · ${atlas.rendered_edges.toLocaleString()} edges`)
-    : L('DAG · 采样视图','DAG · sampled');
-  const fieldLabel = [galaxyLabel(target.cid),totals,(w > 900 || !atlas) && graph].filter(Boolean).join(' · ');
+  const nodes = truthNebula.stars.length.toLocaleString();
+  const edges = truthNebula.edges.length.toLocaleString();
+  const graph = L(`DAG · ${nodes} 节点 · ${edges} 边`, `DAG · ${nodes} nodes · ${edges} edges`);
+  const fieldLabel = [galaxyLabel(target.cid),totals,width > 900 && graph].filter(Boolean).join(' · ');
   if ($('#survey-field').textContent !== fieldLabel) $('#survey-field').textContent = fieldLabel;
   const label = ['Lean4Human',galaxyLabel(target.cid),target.part && target.part+'/2'].filter(Boolean).join(' · ');
   if ($('#survey-stage').textContent !== label) $('#survey-stage').textContent = label;
@@ -10065,6 +9993,10 @@ function drawHolo3DFrame(dt = 0.016) {
 
   const yaw = holoCam.yaw;
   const pitch = holoCam.pitch;
+  const themeIdx = isLight ? 2 : isBlueprint ? 1 : 0;
+  const tracking = followingShip() && useGL && truthNebula.loaded && typeof StationCurves !== 'undefined';
+  const surveyPanel = tracking && $('#scifi-log-wall').getBoundingClientRect();
+  const surveyWidth = tracking && w > 980 && surveyPanel.left > w*.45 && !isZenHud ? surveyPanel.left-12 : w;
   if (useGL) {
     holoCam.gl.ensureSize(w, h, Math.min(dpr, renderBudget.compact ? 1.25 : 2));
     holoCam.gl.setCamera(yaw, pitch, holoCam.dist,
@@ -10099,7 +10031,6 @@ function drawHolo3DFrame(dt = 0.016) {
 
   if (useGL) {
     // 1. REAL WEBGL2 3-STRATA GPU SCENE: Ground Abyss + Floating Space Station + Overhead 3D Truth DAG Cosmos!
-    const themeIdx = isLight ? 2 : isBlueprint ? 1 : 0;
     const glNebPalette = isBlueprint
       ? [[34,255,122],[74,255,158],[148,255,114],[26,224,128],[92,255,174],[48,242,136],[168,255,124],[34,192,108]]
       : isLight
@@ -10112,13 +10043,6 @@ function drawHolo3DFrame(dt = 0.016) {
     if (truthNebula.loaded) {
       const settledConjs = state.settledConjectures || conjectureRecords().filter(hasVerdict);
       holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs, frontierForEngine());
-    }
-    if (state.layer === 'ship' && surveyAtlasReady() && holoCam.gl.syncFullAtlas) {
-      holoCam.gl.syncFullAtlas(truthAtlasFull.data, themeIdx);
-    }
-    if (followingShip() && truthNebula.loaded && typeof StationCurves !== 'undefined') {
-      drawSurvey(holoCam.gl,ctx,w,h,nowMs,stepDt,themeIdx);
-      return;
     }
     stepGalaxyGather(gatherPlan, fly, state.layer === 'galaxy' && !introCinema.active);
     // The station geometry is static; live data only animates it. Keep every
@@ -10156,6 +10080,12 @@ function drawHolo3DFrame(dt = 0.016) {
     lean4human.rise += ((lean4human.loaded ? 1 : 0) - lean4human.rise) * (state.quiet || reduced ? 1 : 1 - Math.exp(-Math.max(0.008, stepDt) * 3));
     holoCam.vesselPose = stepVessel(nowMs, stepDt, Boolean(galaxyFrame), w, h, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
     holoCam.vesselCraft = stepLaunch(nowMs, holoCam.vesselPose);
+    if (tracking && holoCam.vesselPose) {
+      followVesselCamera(holoCam.gl, holoCam.vesselPose, surveyWidth, w, h, t);
+    } else if (tracking) {
+      surveyStatus(lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
+        : L('Lean4Human 巡航数据不可用', 'Lean4Human patrol unavailable'));
+    }
     const fadeElapsed = nowMs - (holoCam.themeFadeStart || -99999);
     const exposure = (fadeElapsed >= 0 && fadeElapsed < 540)
       ? (0.28 + 0.72 * (1 - Math.pow(1 - fadeElapsed / 540, 3)))
@@ -10182,7 +10112,6 @@ function drawHolo3DFrame(dt = 0.016) {
       genesisRadius,
       genesisCut: effectiveGenesisCut,
       ciLoad,
-      scholarCount: outreachScholarCount(),
       exposure,
       vessel: holoCam.vesselPose,
       tower: lean4human.loaded ? { x: LAUNCH_TOWER[0], y: LAUNCH_TOWER[1], z: LAUNCH_TOWER[2], scale: TOWER_SCALE, alpha: lean4human.rise } : null,
@@ -10301,6 +10230,7 @@ function drawHolo3DFrame(dt = 0.016) {
   if (useGL) drawCrewSky(ctx, w, h, isLight, isBlueprint, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
   if (useGL && holoCam.vesselPose) {
     drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, holoCam.vesselPose, holoCam.vesselCraft, rightGutter > 0 ? w - rightGutter - 18 : w - 24, nowMs);
+    if (tracking) drawSurveyOverlay(holoCam.gl, ctx, surveyWidth, h, holoCam.vesselPose, themeIdx, t);
   }
 
   // 1D. CONSTELLATION HARP SILK TRAIL (Shift + Glide across sky stars!)
@@ -11883,6 +11813,11 @@ if (boardEl) {
     const rect = boardEl.getBoundingClientRect();
     return galaxyHitAt(clientX - rect.left, clientY - rect.top, holoCam.projectedGalaxies, holoCam.galaxyFootprints);
   };
+  const hitDagAt = e => {
+    if (!holoCam.dagVisible) return null;
+    const rect = boardEl.getBoundingClientRect();
+    return projectedDagNode(e.clientX-rect.left, e.clientY-rect.top, e.pointerType === 'touch' ? 8 : 5);
+  };
   const inGalaxyView = () => Boolean(truthGrowth.manualFocus && !truthGrowth.manualFocus.closing);
   const lanternHint = l => {
     const vLabel = verdictLabel(l.rec);
@@ -12044,6 +11979,14 @@ if (boardEl) {
         previewDepartment(hit);
       } else {
         const lUnder = hitLanternAt(e.clientX, e.clientY);
+        const node = !lUnder && hitDagAt(e);
+        if (node) {
+          boardEl.style.cursor = 'pointer';
+          const title = galaxyNodeInfo(node, galaxyDetail.data, truthNebula.clusters).title;
+          canvas.title = title;
+          $('#hive-hover-hint').textContent = title;
+          return;
+        }
         const gUnder = hitGalaxyAt(e.clientX, e.clientY) || (lUnder ? holoCam.projectedGalaxies.get(lUnder.cid) || null : null);
         const lHit = skyClickTarget(inGalaxyView(), gUnder, lUnder) === 'lantern' ? lUnder : null;
         if (lHit) {
@@ -12125,6 +12068,11 @@ if (boardEl) {
         return;
       }
       const lUnder = hitLanternAt(e.clientX, e.clientY);
+      const node = !lUnder && hitDagAt(e);
+      if (node) {
+        openGalaxyNode(node, Boolean(e.shiftKey));
+        return;
+      }
       const hinted = hoveredGalaxyAt(holoCam.hoverGalaxyRecord, e.clientX, e.clientY, performance.now());
       const gHit = hitGalaxyAt(e.clientX, e.clientY)
         || (lUnder ? holoCam.projectedGalaxies.get(lUnder.cid) || null : null)
@@ -12309,7 +12257,6 @@ function applyLayer(layer, audible = true) {
     closeDockDrawer();
     surveyStatus(L('寻星','SEEK'));
     void loadLean4Human();
-    void loadFullTruthAtlas();
   }
   const changed = state.layer !== next;
   state.layer = next;
@@ -12327,7 +12274,7 @@ function applyLayer(layer, audible = true) {
   }
   updateLayerHint(next);
   if (changed) {
-    if (next === 'galaxy') void loadStarfieldEvidence();
+    if (next === 'galaxy' || next === 'ship') void loadStarfieldEvidence();
     if (next !== 'galaxy') for (const cell of state.cells.values()) showStationLabel(cell, 4000);
     if (audible) sciFiAudio.playLayer(next);
   }

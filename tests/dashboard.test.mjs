@@ -1716,15 +1716,24 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
     win.applyLayer('ship');
     assert.equal(holoCam.projectedTowers.size,0);
     assert.equal(galaxyDetail.picks.length,0);
-    Object.assign(truthNebula, {clusters:[cluster],release:'r',counts:{truth_nodes:1},stars:[[70,60,0,1]]});
-    Object.assign(truthAtlasFull, {loaded:true,data:{truth_release_digest:'r',counts:{truth_nodes:1},
-      centers:{3:[400,200,0]},nodes:[250,200,0,3,0]}});
+    Object.assign(truthNebula,{clusters:[cluster],stars:[[10,20,30,3]],projX:[255],projY:[210]});
     const gl = holoCam.gl = {
-      project:(x,y)=>({x,y,s:1}), mapAtlasPoint:(x,y)=>[x*1000,y*1000,0],
-      skyClusters:[{cl:cluster,x:70,y:60,z:0}],mapSkyPoint:(x,y)=>[x*1000,y*1000,0]
+      frontierStars:[[10,20,30,3],[40,50,60,3]],applyGather:p=>p,
+      skyClusters:[{cl:cluster,x:70,y:60,z:0}]
     };
-    const pose = {pos:[50,60,0],scale:1,stern:1};
-    win.projectSurveyTargets(gl,pose,640,480);
+    lean4human.survey.route = [{part:1,index:0},{part:2,index:1}];
+    const pair = win.routeFrame(lean4human.survey,lean4human.survey.route[0]);
+    assert.deepEqual([...pair.a],[10,20,30]);
+    assert.deepEqual([...pair.b],[40,50,60]);
+    assert.deepEqual([...pair.mid],[25,35,45]);
+    lean4human.screen={ship:{x:50,y:60,r:34}};
+    holoCam.projectedGalaxies.set(3,{cl:cluster,x:250,y:200,lx:245,ly:205});
+    holoCam.dagVisible=true;
+    assert.equal(win.projectedDagNode(255,210,5).idx,0);
+    assert.equal(win.projectedDagNode(250,200,5),null);
+    lean4human.lit=[{x:262,y:204,r:17,index:0}];
+    assert.equal(win.litHitAt(250,200),null);
+    assert.equal(win.litHitAt(262,204).index,0);
     pointer('pointermove',50,60);
     assert.equal(doc.querySelector('#hive-board').style.cursor,'pointer');
     tap(50,60);
@@ -1745,10 +1754,12 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
     assert.ok(win.followingShip());
     assert.equal(lean4human.survey.nav,nav);
     assert.equal(holoCam.projectedGalaxies.size,0);
-    truthAtlasFull.data.truth_release_digest='old';
-    win.projectSurveyTargets(gl,pose,640,480);
-    assert.equal(holoCam.projectedGalaxies.get(3).x,70);
-    win.applyLayer('station');
+    for (const layer of ['galaxy','ship','station']) {
+      win.applyLayer(layer);
+      assert.deepEqual([...win.frontierWorld(0)],[10,20,30]);
+      assert.equal(win.frontierWorld(8),null);
+      assert.equal(holoCam.dagVisible,false);
+    }
     assert.equal(lean4human.screen,null);
     assert.equal(holoCam.projectedGalaxies.size,0);
   } finally { dom.window.close(); }

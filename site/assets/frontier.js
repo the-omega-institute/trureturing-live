@@ -195,17 +195,21 @@ const Lean4HumanFrontier = (() => {
     return patrol(data).sort((a,b) => a.cid-b.cid || b.status-a.status);
   }
 
-  // Spatial sweep of the published atlas. A waypoint is a scanner origin, never a DAG vertex.
+  // Sweep the published geometry. Sample ids stay aligned with the node reader.
   function surveySweep(atlas, origin, radius, mapPoint) {
     const nodes = new Map(), edges = [];
-    const {nodes:raw,edges:pairs} = atlas;
-    for (let i=0; i<raw.length; i+=5) {
-      const xyz = mapPoint(raw[i]/1000,raw[i+1]/1000,raw[i+2]/1000);
+    const {nodes:raw,edges:pairs,stars} = atlas;
+    const count = stars ? stars.length : raw.length / 5;
+    for (let i=0; i<count; i++) {
+      const s = stars ? stars[i] : raw;
+      const k = stars ? 0 : i*5;
+      const xyz = stars ? mapPoint(s[0]/1000,s[1]/1000,s[2]/1000,s[3])
+        : mapPoint(s[k]/1000,s[k+1]/1000,s[k+2]/1000);
       const distance = Math.hypot(...xyz.map((v,k)=>v-origin[k]));
-      if (distance <= radius) nodes.set(i/5,{id:i/5,xyz,distance,degree:0});
+      if (distance <= radius) nodes.set(i,{id:i,xyz,distance,degree:0});
     }
-    for (let i=0; i<pairs.length; i+=2) {
-      const a=nodes.get(pairs[i]), b=nodes.get(pairs[i+1]);
+    for (let i=0; i<pairs.length; i+=stars ? 1 : 2) {
+      const a=nodes.get(stars ? pairs[i][0] : pairs[i]), b=nodes.get(stars ? pairs[i][1] : pairs[i+1]);
       if (!a || !b) continue;
       const length = Math.hypot(...a.xyz.map((v,k)=>v-b.xyz[k]));
       if (length > 1.35) continue;

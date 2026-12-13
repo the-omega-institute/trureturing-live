@@ -12,11 +12,47 @@ const api=sandbox.Lean4HumanFrontier;
 const plain=value=>JSON.parse(JSON.stringify(value));
 const person=(works,extra={})=>api.form({id:works,works,disproved:0,galaxies:[[0,works]],...extra});
 
+test('the survey scans the same sample ids, galaxy transform and published edges as the reader',()=>{
+  const stars=[[0,0,0,2],[150,0,0,2],[180,0,0,2],[0,0,0,4]];
+  const edges=[[0,2,0],[2,1,0],[0,3,1]];
+  const scan=api.surveySweep({stars,edges},[2,0,0],1,(x,y,z,cid)=>[x+cid,y,z]);
+  assert.deepEqual(plain(scan.nodes.map(n=>n.id)),[0,1,2]);
+  for(const n of scan.nodes) {
+    const [x,y,z,cid]=stars[n.id];
+    assert.deepEqual(plain(n.xyz),[x/1000+cid,y/1000,z/1000]);
+  }
+  assert.deepEqual(plain(scan.edges.map(e=>[e.a.id,e.b.id])),[[0,2],[2,1]]);
+});
+
 test('ship scan expands in space and only reveals published local edges between atlas nodes',()=>{
   const nodes=[1,2,3,4,7].flatMap(x=>[x*1000,0,0,0,0]);
   const scan=api.surveySweep({nodes,edges:[2,1,0,1,0,3,3,4]},[0,0,0],4,(...p)=>p);
   assert.deepEqual(plain(scan.nodes.map(n=>[n.id,n.degree])),[[0,1],[1,2],[2,1]]);
   assert.deepEqual(plain(scan.edges.map(e=>[e.a.id,e.b.id,e.distance])),[[0,1,2],[2,1,3]]);
+});
+
+test('Ship selects shared stars by ledger index, even after the ledger is reordered',async()=>{
+  const nebula=JSON.parse(await readFile(new URL('../site/data/truth-nebula.v1.json',import.meta.url),'utf8'));
+  const stars=api.stars(ledger,nebula.clusters,nebula.stars);
+  const byId=new Map(ledger.problems.map(([id],index)=>[id,stars[index]]));
+  const reversed={problems:[...ledger.problems].reverse()};
+  const reordered=api.stars(reversed,nebula.clusters,nebula.stars);
+  for(const {id,index,cid,status} of api.surveyRoute(reversed)){
+    const point=reordered[index];
+    assert.equal(reversed.problems[index][0],id);
+    assert.equal(point[3],cid);
+    assert.equal(point[4],status);
+    assert.deepEqual(point.slice(0,3),byId.get(id).slice(0,3));
+  }
+});
+
+test('without complete topic pairs Ship groups the shared patrol by field',()=>{
+  const first=api.surveyRoute(ledger)[0];
+  const other=ledger.problems.find(p=>!p[1]&&p[2]!==first.cid);
+  const partial={problems:[other,ledger.problems[first.index]]};
+  const route=api.surveyRoute(partial);
+  assert.deepEqual(route,api.patrol(partial).sort((a,b)=>a.cid-b.cid));
+  assert.deepEqual(plain(route.map(p=>p.index).sort()),[0,1]);
 });
 
 test('ship research pairs keep the field and use the current ledger verdict and star index',()=>{
