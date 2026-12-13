@@ -931,7 +931,7 @@
   // p' = pivot + (p - pivot) * scale * stretch + offset, alpha scaled per galaxy.
   uniform vec4 uGather[9];
   uniform vec3 uGatherPivot[9];
-  uniform vec3 uGatherStretch[9];
+  uniform mat3 uGatherBasis[9];
   uniform float uGatherAlpha[9];
   uniform float uTheme;
   uniform float uGrowthDetail[9];
@@ -945,7 +945,7 @@
     int gi = clamp(int(aSlot + 0.5), 0, 8);
     vec4 g = uGather[gi];
     // Use the same world transform as the edge endpoints and CPU hit projections.
-    vec3 wp = uGatherPivot[gi] + (aPos - uGatherPivot[gi]) * g.w * uGatherStretch[gi] + g.xyz;
+    vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
     vec4 clip = uViewProj * vec4(wp, 1.0);
     gl_Position = clip;
     // Topological layer reveal during time scrubbing.
@@ -1090,14 +1090,14 @@
   // p' = pivot + (p - pivot) * scale * stretch + offset, alpha scaled per galaxy.
   uniform vec4 uGather[9];
   uniform vec3 uGatherPivot[9];
-  uniform vec3 uGatherStretch[9];
+  uniform mat3 uGatherBasis[9];
   uniform float uGatherAlpha[9];
   out vec3 vCol;
   out float vAlpha;
   void main() {
     int gi = clamp(int(aSlot + 0.5), 0, 8);
     vec4 g = uGather[gi];
-    vec3 wp = uGatherPivot[gi] + (aPos - uGatherPivot[gi]) * g.w * uGatherStretch[gi] + g.xyz;
+    vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
     gl_Position = uViewProj * uModel * vec4(wp, 1.0);
     float genMask = aGen < 0.0 ? 1.0 : smoothstep(aGen - 0.03, aGen + 0.06, uGenesisCut);
     float edgeBoost = aGen < 0.0 ? 1.0 : mix(1.0, 1.38, uGalaxyBoost);
@@ -1834,7 +1834,7 @@
       this.lanternStars = []; // cached 3D world positions + records of Conjecture Lantern Stars for interactive hover/click!
       this.gatherVec = new Float32Array(36);
       this.gatherPivot = new Float32Array(27);
-      this.gatherStretch = new Float32Array(27);
+      this.gatherBasis = new Float32Array(81);
       this.gatherAlpha = new Float32Array(9);
       this.growthDetail = new Float32Array(9);
       this.setGather([]);
@@ -1844,15 +1844,19 @@
     setGather(entries) {
       this.gatherVec.fill(0);
       this.gatherPivot.fill(0);
-      this.gatherStretch.fill(1);
+      this.gatherBasis.fill(0);
       this.gatherAlpha.fill(1);
-      for (let i = 0; i < 9; i++) this.gatherVec[i * 4 + 3] = 1;
+      for (let i = 0; i < 9; i++) {
+        this.gatherVec[i * 4 + 3] = 1;
+        for (let j=0;j<3;j++) this.gatherBasis[i*9+j*4] = 1;
+      }
       for (const e of entries || []) {
         const slot = Number(e.cid) + 1;
         if (!(slot >= 1 && slot <= 8)) continue;
         this.gatherVec.set([e.offset[0], e.offset[1], e.offset[2], e.scale], slot * 4);
         this.gatherPivot.set(e.pivot, slot * 3);
-        if (e.stretch) this.gatherStretch.set(e.stretch, slot * 3);
+        if (e.basis) this.gatherBasis.set(e.basis,slot*9);
+        else if (e.stretch) for (let j=0;j<3;j++) this.gatherBasis[slot*9+j*4] = e.stretch[j];
         this.gatherAlpha[slot] = e.alpha;
       }
     }
@@ -1860,15 +1864,16 @@
     applyGather(p, cid) {
       const slot = cid == null ? 0 : Number(cid) + 1;
       if (!(slot >= 1 && slot <= 8)) return p;
-      const g = this.gatherVec, q = this.gatherPivot, st = this.gatherStretch, o = slot * 4, b = slot * 3;
-      return [0, 1, 2].map(i => q[b + i] + (p[i] - q[b + i]) * g[o + 3] * st[b + i] + g[o + i]);
+      const g = this.gatherVec, q = this.gatherPivot, m = this.gatherBasis, o = slot * 4, b = slot * 3, k = slot * 9;
+      const x=p[0]-q[b], y=p[1]-q[b+1], z=p[2]-q[b+2];
+      return [0,1,2].map(i=>q[b+i]+(m[k+i]*x+m[k+3+i]*y+m[k+6+i]*z)*g[o+3]+g[o+i]);
     }
 
     bindGather(prog) {
       const gl = this.gl;
       gl.uniform4fv(prog.u.uGather, this.gatherVec);
       gl.uniform3fv(prog.u.uGatherPivot, this.gatherPivot);
-      gl.uniform3fv(prog.u.uGatherStretch, this.gatherStretch);
+      gl.uniformMatrix3fv(prog.u.uGatherBasis, false, this.gatherBasis);
       gl.uniform1fv(prog.u.uGatherAlpha, this.gatherAlpha);
       if (prog === this.starProg) gl.uniform1fv(prog.u.uGrowthDetail, this.growthDetail);
     }
@@ -1904,7 +1909,7 @@
     }
 
     // ndcShiftX shifts optical center cleanly leftward when right-side HUD console is open!
-    setCamera(yaw, pitch, dist, targetX, targetY, targetZ, ndcShiftX = 0) {
+    setCamera(yaw, pitch, dist, targetX, targetY, targetZ, ndcShiftX = 0, up = [0,1,0]) {
       yaw = Number.isFinite(yaw) ? yaw : 0;
       pitch = Number.isFinite(pitch) ? Math.max(-1.15, Math.min(1.25, pitch)) : 0.23;
       dist = (Number.isFinite(dist) && dist > 1.0) ? dist : 23.0;
@@ -1929,7 +1934,7 @@
       this.camPos[1] = targetY + dist * sp;
       this.camPos[2] = targetZ + dist * cp * cy;
 
-      M4.lookAt(this.viewMat, this.camPos, [targetX, targetY, targetZ], [0, 1, 0]);
+      M4.lookAt(this.viewMat, this.camPos, [targetX, targetY, targetZ], up);
       M4.mul(this.viewProj, this.projMat, this.viewMat);
     }
 

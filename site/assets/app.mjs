@@ -3681,6 +3681,8 @@ function initTruthNebulaData(data) {
   truthNebula.counts = data.counts || null;
   truthNebula.clusters = Array.isArray(data.clusters) ? data.clusters : [];
   truthNebula.clusterLinks = Array.isArray(data.cluster_links) ? data.cluster_links : [];
+  holoCam.galaxyFrames?.clear();
+  holoCam.shipLayout = null;
   truthNebula.stars = data.stars;
   truthNebula.edges = Array.isArray(data.edges) ? data.edges : [];
   const n = data.stars.length;
@@ -3820,6 +3822,8 @@ const unit3 = v => {
   const n = Math.hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / n, v[1] / n, v[2] / n];
 };
+const dot3 = (a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross3 = (a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const clamp01 = v => Math.max(0, Math.min(1, v));
 
 function loadLean4Human() {
@@ -3976,11 +3980,17 @@ function vesselStation(target, mesh, scale, progress) {
   if (followingShip()) {
     const lane = surveyLane(target);
     if (lane) {
-      const [a,m,b] = lane.map(p=>gl.applyGather(p,target.cid));
+      const pair = target.part && routeFrame(lean4human.survey,target);
+      const plane = holoCam.shipLayout?.get(target.cid);
+      const normal = plane?.normal || [0,1,0];
+      const height = pair ? Math.max(mesh.stern*scale*2.4,pair.span*.17) : 0;
+      const [a,m,b] = lane.map(p=>gl.applyGather(p,target.cid).map((v,i)=>v+normal[i]*height));
       const t = clamp01(progress);
       const pos = a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*m[i]+t*t*b[i]);
       const direction = unit3(a.map((v,i)=>(1-t)*(m[i]-v)+t*(b[i]-m[i])));
-      return {star,pos,direction};
+      // Keep some drift across the lens while flying alongside the hull.
+      const anchor = pos.map((v,i)=>v*.56+(a[i]+b[i])*.22);
+      return {star,pos,direction,normal,anchor};
     }
   }
   const sc = skyCluster(target.cid);
@@ -4046,10 +4056,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   if (!a || !b) return null;
   const e = holding ? 0 : growthEase((nowMs - nav.since) / moveMs);
   const arc = Math.sin(e * Math.PI);
-  // Cross between the two lanes only while both are near the camera.
-  const blend = tracking && route[nav.at].cid !== route[nav.to ?? nav.at].cid
-    ? growthEase((e-.26)/.48) : e;
-  const pos = a.pos.map((v, i) => v + (b.pos[i] - v) * blend);
+  const pos = a.pos.map((v, i) => v + (b.pos[i] - v) * e);
   if (!tracking) pos[1] += arc*.7 + (still ? 0 : Math.sin(nowMs / 1700) * .05);
   const aim = tracking && a.direction && b.direction
     ? a.direction.map((v,i)=>pos[i]+v+(b.direction[i]-v)*e)
@@ -4069,6 +4076,8 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
     pos, dir, scale, roll, lamp, alpha: tracking ? 1 : lean4human.alpha * clear,
+    anchor:a.anchor && b.anchor && a.anchor.map((v,i)=>v+(b.anchor[i]-v)*e),
+    normal:a.normal && b.normal && unit3(a.normal.map((v,i)=>v+(b.normal[i]-v)*e)),
     departure: tracking && !holding ? a.pos : null,
     dock: gl.aimPoint(pos, dir, roll, scale, mesh.dock),
     sky: tracking ? 1 : lean4human.alpha, stern: mesh.stern, holding, hold, beam, still, transit: e,
@@ -5607,77 +5616,87 @@ function galaxyGatherPlanFor(cid, frame, fovY, aspect) {
   return plan;
 }
 
-// Derive the view from the untransformed lane so gathering can't feed back
-// into the bearing. The camera moves along the lane relative to this anchor.
 const FLIGHT_MS = 4800;
-function flightFrame(frames, index) {
-  const survey = lean4human.survey;
-  const item = survey?.route[index];
-  if (!item) return null;
-  const frame = frames.find(f=>f.cid===item.cid);
-  const first = index - (item.part || 1) + 1;
-  const stars = holoCam.gl.frontierStars;
-  const a = stars?.[survey.route[first].index];
-  const b = item.part ? stars?.[survey.route[first+1]?.index] : a;
-  if (!a || !b || !frame) return null;
-  const span = Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
-  const scale = Math.min(3,5.8/Math.max(.1,span));
-  const lane = surveyLane(item);
-  const d = lane ? lane[2].map((v,i)=>v-lane[0][i]) : [0,0,-1];
-  const anchor = frame.center.map((v,i)=>v+((lane?.[1] || a)[i]-v)*scale);
-  const order = [...new Set(survey.route.map(step=>step.cid).concat(frames.map(f=>f.cid)))];
-  const current = order.indexOf(item.cid);
-  const rank = new Map(order.map((cid,i)=>[cid,(i-current+order.length)%order.length]));
-  return {...frame, scale, anchor, rank, yaw:Math.atan2(-d[0],-d[2]),
-    pitch:Math.max(-1.15, Math.min(1.25, -Math.atan2(d[1],Math.hypot(d[0],d[2]))))};
+
+// Solve once in world space. Both directions of each dependency bundle
+// shorten the preferred gap between the two measured cluster envelopes.
+function shipCloudLayout(frames, links) {
+  const fields = [...frames].sort((a,b)=>a.cid-b.cid);
+  const pairs = [];
+  let strongest = 0;
+  for (const [i,a] of fields.entries()) {
+    const weights = galaxyLinkStrengths(a.cid,links);
+    for (let j=0;j<i;j++) {
+      const weight = weights.get(fields[j].cid) || 0;
+      strongest = Math.max(strongest,weight);
+      pairs.push({i,j,weight,diameter:a.radius+fields[j].radius});
+    }
+  }
+  // A deterministic spherical seed also separates disconnected or coplanar fields.
+  const points = fields.map((f,i)=>{
+    const y = 1-2*(i+.5)/fields.length;
+    const r = Math.sqrt(1-y*y);
+    const angle = i*Math.PI*(3-Math.sqrt(5));
+    return [r*Math.cos(angle),y,r*Math.sin(angle)];
+  });
+  for (let pass=0;pass<64;pass++) {
+    for (const {i,j,weight,diameter} of pairs) {
+      const a = points[i], b = points[j];
+      const delta = a.map((v,k)=>v-b[k]);
+      const d = Math.hypot(...delta) || 1;
+      const affinity = strongest ? Math.sqrt(weight/strongest) : 0;
+      // Radii cover 85% of the stars. Let outer arms interleave and keep
+      // only the dense cores apart, even for strongly linked neighbours.
+      const core = diameter*.45;
+      const target = diameter*(1.18-.65*affinity);
+      const step = d < core ? (core-d)/2 : (target-d)*.12*(1-pass/64);
+      for (let k=0;k<3;k++) {
+        const shift = delta[k]*step/d;
+        a[k]+=shift;
+        b[k]-=shift;
+      }
+    }
+  }
+  return new Map(fields.map(({cid,center,normal:source=[0,1,0]},i)=>{
+    // Tilt towards the dependency-weighted centre of the other fields.
+    const weights = galaxyLinkStrengths(cid,links);
+    const pull = [0,0,0];
+    fields.forEach((f,j)=>{
+      const weight = weights.get(f.cid) || 0;
+      for (let k=0;k<3;k++) pull[k]+=weight*(points[j][k]-points[i][k]);
+    });
+    const normal = Math.hypot(...pull) ? unit3([pull[0],Math.hypot(...pull),pull[2]]) : source;
+    // Rodrigues rotation from the catalogue's plane to the survey plane.
+    const axis = cross3(source,normal);
+    const basis = [[1,0,0],[0,1,0],[0,0,1]].flatMap(e=>{
+      const first = cross3(axis,e), second = cross3(axis,first);
+      return e.map((v,k)=>v+first[k]+second[k]/(1+dot3(source,normal)));
+    });
+    return [cid,{pivot:center,offset:points[i].map((v,k)=>v-center[k]),scale:1,stretch:[1,1,1],alpha:1,
+      normal,basis}];
+  }));
 }
 
-function flightView(frames, nav, width, time, nowMs) {
-  const a = flightFrame(frames,nav.at);
-  if (!a) return null;
-  const b = nav.to == null ? a : flightFrame(frames,nav.to) || a;
-  const t = a === b ? 0 : growthEase((nowMs-nav.since)/FLIGHT_MS);
-  const turn = b.yaw-a.yaw;
-  return { ...a, start:a, destination:b, progress:t, distance:width < 680 ? 2.2 : 3.4,
-    anchor:a.anchor.map((v,i)=>v+(b.anchor[i]-v)*t),
-    yaw:a.yaw+Math.atan2(Math.sin(turn),Math.cos(turn))*t + .19*Math.sin(time*.16),
-    pitch:a.pitch+(b.pitch-a.pitch)*t + .06*Math.sin(time*.31) };
-}
-
-// Pack real clusters in the camera plane with a depth offset. A slow orbit
-// preserves their order, and a few separation passes keep wide groups apart.
-function cloudLayout(frames, aspect, fovY, time, flight = null) {
+// Only the Cosmos overview packs fields into the current viewport.
+function cloudLayout(frames, aspect, fovY, time) {
   const targets = new Map();
   if (!frames.length) return targets;
   const preset = LAYER_PRESETS.galaxy;
-  const yaw = flight?.yaw ?? 0;
-  const pitch = flight?.pitch ?? preset.pitch;
-  const {right,up} = galaxyViewBasis(yaw,pitch);
-  const back = [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
-  const center = flight?.anchor || [0,preset.lookY,preset.lookZ];
-  // In flight, pack on a unit projection plane and lift each group back
-  // into the frustum at its own depth. Keep slots stable across handovers.
-  const halfY = (flight ? 1 : preset.dist) * Math.tan(fovY/2);
-  const halfX = halfY * (flight ? aspect : Math.max(.65,Math.min(1.85,aspect)));
-  const radius = Math.min(halfX,halfY) * (flight ? .29 : .28);
+  const pitch = preset.pitch;
+  const {right,up} = galaxyViewBasis(0,pitch);
+  const back = [0,Math.sin(pitch),Math.cos(pitch)];
+  const center = [0,preset.lookY,preset.lookZ];
+  const halfY = preset.dist * Math.tan(fovY/2);
+  const halfX = halfY * Math.max(.65,Math.min(1.85,aspect));
+  const radius = Math.min(halfX,halfY)*.28;
   const phase = time * .022;
   const clouds = frames.map((f,i)=>{
     const angle = i*2.399963 + phase + .14*Math.sin(time*.11+i);
     const reach = Math.sqrt((i+.45)/frames.length);
     const wave = Math.sin(angle*2+time*.085);
-    let depth = -1 + 2.4*wave;
-    let size = radius * Math.max(.78,Math.min(1.22,f.radius/1.6));
-    let scale = size/f.radius;
-    if (flight) {
-      // Preserve physical size through perspective. The next field looms
-      // closest, while distant arms occupy only a sliver of the view.
-      const rank = flight.rank?.get(f.cid) ?? (i+1);
-      const nextRank = flight.destination?.rank?.get(f.cid) ?? rank;
-      const layer = rank+(nextRank-rank)*(flight.progress || 0);
-      depth = -(7.8+3.1*layer+.38*layer**2+wave*1.2);
-      scale = .87+.92*Math.exp(-.45*layer);
-      size = Math.min(radius*1.25,scale*f.radius/(flight.distance-depth));
-    }
+    const depth = -1 + 2.4*wave;
+    const size = radius * Math.max(.78,Math.min(1.22,f.radius/1.6));
+    const scale = size/f.radius;
     return { ...f, size, scale, x: Math.cos(angle)*halfX*reach*.83,
       y: Math.sin(angle)*halfY*reach*.74 - halfY*.065, depth };
   });
@@ -5692,52 +5711,35 @@ function cloudLayout(frames, aspect, fovY, time, flight = null) {
         b.x-=dx*shift; b.y-=dy*shift;
       }
       {
-        const dy = a.y-(flight ? 0 : halfY*.53);
+        const dy = a.y-halfY*.53;
         const d = Math.hypot(a.x,dy) || .001;
-        const shift = Math.max(0,a.size+(flight ? radius*.6 : halfY*.14)-d)/d;
+        const shift = Math.max(0,a.size+halfY*.14-d)/d;
         a.x+=a.x*shift;
         a.y+=dy*shift;
       }
-      const mx = halfX*.92-a.size*(flight ? .36 : .88), my = halfY*.80-a.size*(flight ? .32 : .76);
+      const mx = halfX*.92-a.size*.88, my = halfY*.80-a.size*.76;
       a.x=Math.max(-mx,Math.min(mx,a.x));
-      a.y=Math.max(-my,Math.min(my-(flight ? 0 : .45),a.y));
+      a.y=Math.max(-my,Math.min(my-.45,a.y));
     }
   }
   for (const c of clouds) {
-    const plane = flight ? flight.distance-c.depth : 1;
-    const offset = center.map((v,i)=>v-c.center[i]+plane*(c.x*right[i]+c.y*up[i])+c.depth*back[i]);
-    targets.set(c.cid,{pivot:c.center,offset,scale:c.scale,stretch:[1,1.14,1],
-      alpha:flight ? .18 + .74*Math.exp(c.depth/17) : 1});
-  }
-  if (flight) {
-    const approach = (frame, amount, along) => {
-      const c = targets.get(frame.cid);
-      c.offset = c.offset.map((v,i)=>v*(1-amount)+amount*(center[i]-frame.anchor[i]+along*back[i]));
-      c.scale += (frame.scale-c.scale)*amount;
-      c.stretch[1] += (1-c.stretch[1])*amount;
-      c.alpha += (1-c.alpha)*amount;
-    };
-    const next = flight.destination, t = flight.progress;
-    if (!next || next.cid === flight.cid) approach(flight,1,0);
-    else {
-      // Pass the departing arm and enter the next one along the same sightline.
-      approach(flight.start,1-growthEase((t-.68)/.32),2*t);
-      approach(next,growthEase(t/.32),-2*(1-t));
-    }
+    const offset = center.map((v,i)=>v-c.center[i]+c.x*right[i]+c.y*up[i]+c.depth*back[i]);
+    targets.set(c.cid,{pivot:c.center,offset,scale:c.scale,stretch:[1,1.14,1],alpha:1});
   }
   return targets;
 }
 
-function stepGalaxyGather(plan, k, aspect, time, nowMs, surveyWidth) {
+function stepGalaxyGather(plan, k, aspect, time) {
   const gl = holoCam.gl;
   if (!gl || !truthNebula.loaded) return;
   if (!holoCam.gather) holoCam.gather = new Map();
-  let layout, flight;
-  if (!plan && state.layer !== 'station' && !introCinema.active && !state.focused && !cinemaDirector.active) {
-    const frames = gl.skyClusters.map(({cl})=>({cid:cl.id,...galaxyWorldFrame(cl.id)}));
-    const nav = followingShip() && lean4human.survey?.nav;
-    flight = nav && flightView(frames,nav,surveyWidth,time,nowMs);
-    layout = cloudLayout(frames,aspect,gl.fovY,time,flight);
+  let layout;
+  const tracking = !plan && followingShip();
+  const frames = ()=>gl.skyClusters.map(({cl})=>({cid:cl.id,...galaxyWorldFrame(cl.id)}));
+  if (tracking) {
+    layout = holoCam.shipLayout ??= shipCloudLayout(frames(),truthNebula.clusterLinks);
+  } else if (!plan && state.layer === 'galaxy' && !introCinema.active && !state.focused && !cinemaDirector.active) {
+    layout = cloudLayout(frames(),aspect,gl.fovY,time);
   }
   const entries = [];
   for (const [cid, baseTarget] of galaxyGatherTargets(plan, truthNebula.clusters)) {
@@ -5747,19 +5749,17 @@ function stepGalaxyGather(plan, k, aspect, time, nowMs, surveyWidth) {
       cur = { pivot: t.pivot.slice(), offset: [0, 0, 0], scale: 1, stretch: [1, 1, 1], alpha: 1 };
       holoCam.gather.set(cid, cur);
     }
-    if (t.scale !== 1 || t.stretch.some(v => v !== 1)) cur.pivot = t.pivot.slice();
-    // Route handovers already ease in flight time. A second lag would pull
-    // the ship along with the receding cloud and hide the destination.
-    const mix = flight ? 1 : k;
+    if (t.basis || t.scale !== 1 || t.stretch.some(v => v !== 1)) cur.pivot = t.pivot.slice();
+    // Enter the fixed star map immediately, even when returning from a focused galaxy.
+    const mix = tracking ? 1 : k;
     cur.offset = cur.offset.map((v, i) => v + (t.offset[i] - v) * mix);
     cur.scale += (t.scale - cur.scale) * mix;
     cur.stretch = cur.stretch.map((v, i) => v + (t.stretch[i] - v) * mix);
     cur.alpha += (t.alpha - cur.alpha) * mix;
-    entries.push({ cid, pivot: cur.pivot, offset: cur.offset, scale: cur.scale, stretch: cur.stretch, alpha: cur.alpha });
+    entries.push({ cid, pivot: cur.pivot, offset: cur.offset, scale: cur.scale, stretch: cur.stretch, basis:t.basis, alpha: cur.alpha });
   }
   gl.setGather(entries);
   holoCam.gatherPlan = plan;
-  return flight;
 }
 
 function nebulaAdjacency() {
@@ -6718,7 +6718,9 @@ function galaxyWorldFrame(cid) {
     spread.push(Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]));
   }
   spread.sort((a, b) => a - b);
-  const frame = { center: c, radius: Math.max(0.6, spread.length ? spread[Math.floor(spread.length * 0.85)] : 1.2) };
+  const above = gl.mapSkyPointBase(cluster.center[0]/1000,cluster.center[1]/1000+.1,cluster.center[2]/1000,cid);
+  const normal = unit3(above.map((v,i)=>v-c[i]));
+  const frame = { center: c, normal, radius: Math.max(0.6, spread.length ? spread[Math.floor(spread.length * 0.85)] : 1.2) };
   holoCam.galaxyFrames.set(key, frame);
   return frame;
 }
@@ -9508,7 +9510,7 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
   const forward = new StationCurves.Vector3(...other).sub(a);
   const reach = forward.length();
   forward.normalize();
-  const side = forward.clone().cross(new StationCurves.Vector3(0,1,0)).normalize();
+  const side = forward.clone().cross(new StationCurves.Vector3(...(pose.normal || [0,1,0]))).normalize();
   const progress = holding ? clamp01(hold/.96) : transit;
   const radius = reach * (!holding ? .78+.17*progress :
     target.part===1 ? .16+.62*progress : .95+.34*progress);
@@ -9557,12 +9559,8 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
       ctx.fillRect(p.x-.55,p.y-size,1.1,2*size);
     }
   }
-  // A close pass can put either end of the scanner behind the lens.
-  const inFrame = p=>p && p.x>0 && p.x<gl.cssW && p.y>0 && p.y<gl.cssH;
-  if (!inFrame(gl.project(...origin)) || !inFrame(gl.project(...other))) {
-    ctx.restore();
-    return count;
-  }
+  // A close pass can leave the endpoints off screen. Let the canvas clip
+  // the visible portion of the world-space wave at the viewport edges.
   // A widening sector on the flight plane. Its crest and the atlas share a world-space radius.
   const project=(angle,r)=>{
     const x=Math.cos(angle)*r, z=Math.sin(angle)*r;
@@ -9758,12 +9756,18 @@ function drawSurveyWake(ctx,gl,pose,ice) {
   ctx.restore();
 }
 
-// Keep the hull at the optical centre of the unobstructed viewport. User
-// orbit only moves the camera, leaving the star field fixed in world space.
-function followVesselCamera(gl, pose, view, width, w, time=0) {
-  gl.setCamera(view.yaw + .054*Math.sin(time*.29) + shipView.yaw,
-    view.pitch + .026*Math.sin(time*.37) + shipView.pitch,
-    view.distance * shipView.zoom, ...pose.pos, 1-width/w);
+// Stay close to the local lane. A distant stop must not pull the lens back.
+function followVesselCamera(gl, pose, width, w) {
+  const normal = pose.normal || [0,1,0];
+  const right = unit3(cross3(normal,[Math.sin(shipView.yaw),0,Math.cos(shipView.yaw)]));
+  const flat = cross3(right,normal);
+  const elevation = .075 + shipView.pitch*.085;
+  const back = flat.map((v,i)=>v*Math.cos(elevation)+normal[i]*Math.sin(elevation));
+  const up = cross3(back,right);
+  const distance = (width < 680 ? 1.75 : 2.45)*shipView.zoom;
+  const drop = distance*Math.tan(gl.fovY/2)*.24;
+  const look = (pose.anchor || pose.pos).map((v,i)=>v-up[i]*drop);
+  gl.setCamera(Math.atan2(back[0],back[2]), Math.asin(back[1]),distance,...look,1-width/w,normal);
 }
 
 function drawSurveyOverlay(gl, ctx, width, h, pose, themeIdx, time) {
@@ -10194,8 +10198,7 @@ function drawHolo3DFrame(dt = 0.016) {
       const settledConjs = state.settledConjectures || conjectureRecords().filter(hasVerdict);
       holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs, frontierForEngine());
     }
-    const view = stepGalaxyGather(gatherPlan, (state.quiet || reduced) ? 1 : fly,
-      tracking ? surveyWidth / Math.max(1,h) : stageAspect, t, nowMs, surveyWidth);
+    stepGalaxyGather(gatherPlan, (state.quiet || reduced) ? 1 : fly, stageAspect, t);
     // The station geometry is static; live data only animates it. Keep every
     // department on screen even before (or without) a live observation.
     const stationDepartments = departments().length ? departments() : Object.keys(holoWorld).map(id => ({ id }));
@@ -10231,8 +10234,8 @@ function drawHolo3DFrame(dt = 0.016) {
     lean4human.rise += ((lean4human.loaded ? 1 : 0) - lean4human.rise) * (state.quiet || reduced ? 1 : 1 - Math.exp(-Math.max(0.008, stepDt) * 3));
     holoCam.vesselPose = stepVessel(nowMs, stepDt, Boolean(galaxyFrame), w, h, rightGutter > 0 ? w - rightGutter - 18 : w - 24);
     holoCam.vesselCraft = stepLaunch(nowMs, holoCam.vesselPose);
-    if (tracking && holoCam.vesselPose && view) {
-      followVesselCamera(holoCam.gl, holoCam.vesselPose, view, surveyWidth, w, t);
+    if (tracking && holoCam.vesselPose) {
+      followVesselCamera(holoCam.gl, holoCam.vesselPose, surveyWidth, w);
     } else if (tracking) {
       surveyStatus(lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
         : L('Lean4Human 巡航数据不可用', 'Lean4Human patrol unavailable'));
