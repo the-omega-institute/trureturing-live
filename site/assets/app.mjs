@@ -753,7 +753,91 @@ function handoffSummary() {
   return [...map.values()].sort((a, b) => b.count - a.count);
 }
 
+function departmentCounts(d) {
+  const end = timestamp(view().observed_at);
+  const output = (kind, status) => {
+    const ids = new Set();
+    for (const a of d.activities) {
+      const age = end - timestamp(a.at);
+      if (a.kind === kind && a.status === status && age >= 0 && age < 86400000) {
+        ids.add(a.url || a.id);
+      }
+    }
+    return String(ids.size) + (d.activities_truncated ? '+' : '');
+  };
+  const reporting = d.running_sessions > 0 || d.activities.some(a => a.kind === 'session');
+  return [
+    reporting && !isStale() ? d.running_sessions : '—',
+    isStale() ? '—' : d.running_automations,
+    output('contribution', 'merged'), output('automation', 'succeeded')
+  ];
+}
+
+function renderAgentMonitor() {
+  const panel = $('#agent-panel');
+  const button = $('#agent-monitor button');
+  const p = state.stream?.lean4human_presence;
+  const age = Date.now() - timestamp(p?.observed_at);
+  const usable = p && age >= -30000 && age <= LIVE_STALE_MS
+    && [p.online, p.working, p.waiting].every(n => Number.isSafeInteger(n) && n >= 0)
+    && p.online === p.working + p.waiting;
+  button.textContent = usable ? 'Agents ' + p.online : 'Agents';
+  button.setAttribute('aria-label', L('Lean4Human 在线会话与部门产出', 'Lean4Human online sessions and department output'));
+  if (panel.hidden) return;
+  const heading = element('strong', L('Lean4Human · 自报会话', 'Lean4Human · Self-reported sessions'));
+  if (usable) heading.append(element('small', relative(p.observed_at)));
+  const totals = element('div', '', 'agent-totals');
+  if (usable) {
+    for (const [label, n] of [[L('在线','Online'), p.online], [L('工作中','Working'), p.working], [L('等待','Waiting'), p.waiting]]) {
+      const item = element('span', label + ' ');
+      item.append(element('b', String(n)));
+      totals.append(item);
+    }
+  } else totals.textContent = L('会话统计暂不可用', 'Session counts unavailable');
+  const table = element('table');
+  const title = element('caption', L('研究院 · 部门活动', 'Institute · Department activity'));
+  if (view()) title.append(element('small', relative(view().observed_at)));
+  table.append(title);
+  const header = table.createTHead().insertRow();
+  for (const name of [L('部门','Department'), L('工作会话','Sessions'), L('运行 CI','CI live'), L('合并 PR','Merged'), L('成功 CI','CI pass')]) {
+    header.append(element('th', name));
+  }
+  const body = table.createTBody();
+  for (const d of departments()) {
+    const row = body.insertRow();
+    row.append(element('th', langDeptLabel(d)));
+    for (const n of departmentCounts(d)) row.insertCell().textContent = n ?? '—';
+  }
+  panel.replaceChildren(heading, totals, table, element('p', L(
+    '工作会话按部门心跳统计。— 表示缺少有效数据。合并 PR 和成功 CI 取快照前 24 小时的公开记录，+ 表示样本截断。',
+    'Sessions count working department heartbeats. — means unavailable. Merged PRs and passed CI runs cover the 24h before the snapshot. + marks a truncated sample.')));
+}
+
+function bindAgentMonitor() {
+  const root = $('#agent-monitor');
+  const button = root.querySelector('button');
+  const panel = $('#agent-panel');
+  let pinned = false;
+  if (panel.showPopover) panel.popover = 'manual';
+  function show(open) {
+    if (!open) panel.hidePopover?.();
+    panel.hidden = !open;
+    if (open) panel.showPopover?.();
+    button.setAttribute('aria-expanded', String(open));
+    if (open) renderAgentMonitor();
+    else pinned = false;
+  }
+  root.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(true); });
+  root.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !pinned) show(false); });
+  button.addEventListener('click', () => { pinned = !pinned; show(pinned); });
+  root.addEventListener('focusout', e => { if (!root.contains(e.relatedTarget)) show(false); });
+  document.addEventListener('pointerdown', e => { if (!panel.hidden && !root.contains(e.target)) show(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden) show(false); });
+}
+bindAgentMonitor();
+
 function renderHealth() {
+  renderAgentMonitor();
   const current = view();
   const dagEl = $('#log-ops-dag');
   if (dagEl && truthNebula?.counts?.truth_nodes) {
@@ -1184,6 +1268,10 @@ function renderHive() {
     if (cell.mode) cell.mode.textContent = d.execution === 'human' ? L('人的方向指引', 'HUMAN LOOP') : langExecLabel(d.execution);
     cell.status.textContent = missions[mIdx] || departmentState(d);
     renderCellSeats(d, cell.seats);
+    const [sessions, ci, merged, passed] = departmentCounts(d);
+    cell.button.title = isEn()
+      ? `Working sessions ${sessions} · CI running ${ci}\n24h sample · Merged PRs ${merged} · Passed CI ${passed}`
+      : `工作会话 ${sessions} · 运行 CI ${ci}\n24 小时样本 · 合并 PR ${merged} · 成功 CI ${passed}`;
     cell.button.setAttribute('aria-pressed', String(d.id === state.selected));
     cell.button.setAttribute('aria-label', `${langDeptLabel(d)}. ${langDeptResp(d)}. ${missions[0] || departmentState(d)}`);
     const running = countRunning(d);
