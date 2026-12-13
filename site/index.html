@@ -11,13 +11,13 @@
   <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
   <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="stylesheet" href="assets/app.css?v=orbit16">
+  <link rel="stylesheet" href="assets/app.css?v=orbit17">
   <script defer src="assets/i18n.js?v=leanflight2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
   <script defer src="assets/frontier.js?v=route10"></script>
   <script defer src="assets/three-curves.js"></script>
   <script defer src="assets/gl-engine.js?v=orbit15"></script>
-  <script type="module" src="assets/app.mjs?v=orbit16"></script>
+  <script type="module" src="assets/app.mjs?v=orbit17"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
@@ -34,6 +34,10 @@
           <span class="brand-name">TRURETURING <em>// LIVE</em></span>
         </a>
         <span class="connection" id="connection"><i></i><span data-i18n="connecting">Connecting</span></span>
+        <div id="agent-monitor">
+          <button type="button" aria-expanded="false" aria-controls="agent-panel">Agents</button>
+          <section id="agent-panel" hidden></section>
+        </div>
         <div class="institute-metrics" id="institute-metrics">
           <span data-i18n="connecting_stream">Connecting telemetry stream</span>
         </div>

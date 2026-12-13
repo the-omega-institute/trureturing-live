@@ -94,6 +94,22 @@ test('camera tour follows observed references and falls back to independent stop
   }
 });
 
+test('agent totals stay separate from department heartbeats and CI', async () => {
+  const stream = live();
+  stream.lean4human_presence = {online: 3, working: 3, waiting: 0, observed_at: stream.organization.observed_at};
+  const {dom, doc} = await boot({live: stream});
+  try {
+    doc.querySelector('#agent-monitor button').click();
+    const panel = doc.querySelector('#agent-panel');
+    assert.equal(panel.hidden, false);
+    assert.deepEqual([...panel.querySelectorAll('b')].map(b => b.textContent), ['3','3','0']);
+    assert.equal(panel.querySelectorAll('tbody tr').length, 8);
+    assert.equal(panel.querySelector('tbody td').textContent, '—');
+    doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key: 'Escape'}));
+    assert.equal(panel.hidden, true);
+  } finally { dom.window.close(); }
+});
+
 test('the hive separates session responsibilities from real running engines and preserves public account identity',async()=>{
   const {dom,doc}=await boot();try{
     assert.equal(doc.querySelectorAll('.hive-cell').length,8);
