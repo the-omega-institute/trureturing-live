@@ -56,8 +56,10 @@ async function boot(options={}){
     return {ok:true,json:async()=>structuredClone(u.endsWith('/live-data/live.json')?responses.live:responses.snapshot)};
   };
   win.setInterval=(callback,ms)=>{intervals.set(ms,callback);return ms;};
-  win.eval(script);await settle();
-  return {dom,win,doc:win.document,responses,tick:async ms=>{intervals.get(ms)?.();await settle();}};
+  // jsdom skips WebGL. Supply the frame's projected objects in interaction tests.
+  const scene=win.eval(script+'\n;({holoCam, shipView, lean4human, truthNebula, truthAtlasFull, galaxyDetail, truthGrowth})');
+  await settle();
+  return {dom,win,doc:win.document,scene,responses,tick:async ms=>{intervals.get(ms)?.();await settle();}};
 }
 
 test('rolling history counts public events once and expires old records',async()=>{
@@ -1596,6 +1598,59 @@ test('a citing proposition opens its real module and the module links back to th
   } finally { dom.window.close(); }
 });
 
+test('Ship routes and current problems share the proposition card and inline reader', async () => {
+  const {dom,win,doc} = await boot();
+  try {
+    win.eval(await readFile(new URL('../site/assets/frontier.js', import.meta.url), 'utf8'));
+    const api = win.Lean4HumanFrontier;
+    const linked = 'L4H-linked', bare = 'L4H-bare';
+    win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[],
+      problems:[[linked,1,0,'Linked proposition',-1,'','',0],[bare,0,0,'Open problem',-1,'','',0]],
+      mathesis:{papers:[{work:'work',version:2,title:'Related paper',targets:[{problem:linked}]}]}});
+    doc.querySelector('button[data-layer="ship"]').click();
+    const box = doc.querySelector('#inline-browser');
+    const card = doc.querySelector('#galaxy-node-card');
+    const route = doc.querySelector('#survey-route a');
+    const current = doc.querySelector('#survey-module');
+    const crew = doc.querySelector('#survey-crew');
+    const popups = [];
+    win.open = href => popups.push(href);
+    route.href = current.href = api.problemUrl('zh', linked);
+    crew.href = api.contributorUrl('zh', '123');
+    const modified = new win.MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true});
+    route.querySelector('strong').dispatchEvent(modified);
+    assert.equal(modified.defaultPrevented, false);
+    assert.ok(box.hidden && card.hidden);
+    for (const target of [route.querySelector('span'),current]) {
+      target.click();
+      assert.equal(card.hidden, false);
+      assert.match(card.textContent, /Related paper/);
+      assert.equal(box.hidden, true);
+      card.querySelector('.gnc-link').click();
+      assert.equal(box.querySelector('.ib-frame').src, route.href);
+      box.querySelector('[data-ib="close"]').click();
+      assert.equal(card.hidden, false);
+      card.querySelector('.gnc-close').click();
+    }
+    current.href = api.problemUrl('zh', bare);
+    current.click();
+    assert.equal(box.hidden, false);
+    assert.equal(box.querySelector('.ib-frame').src, current.href);
+    assert.equal(card.hidden, true);
+    box.querySelector('[data-ib="close"]').click();
+    win.openLitProblem(1);
+    assert.equal(box.hidden, false);
+    assert.equal(box.querySelector('.ib-frame').src, current.href);
+    box.querySelector('[data-ib="close"]').click();
+    crew.click();
+    assert.equal(box.querySelector('.ib-frame').src, crew.href);
+    const out = new win.MouseEvent('click', {bubbles:true, cancelable:true});
+    box.querySelector('[data-ib-out]').dispatchEvent(out);
+    assert.equal(out.defaultPrevented, false);
+    assert.deepEqual(popups, []);
+  } finally { dom.window.close(); }
+});
+
 test('a Mathesis paper opens its original topic and its version-pinned source', async () => {
   const {dom, win, doc} = await boot();
   try {
@@ -1609,14 +1664,155 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
     const card = doc.querySelector('#galaxy-node-card');
     assert.equal(card.querySelector('a').href,paper.paper_url);
     const sourceButton = [...card.querySelectorAll('button')].find(b => b.textContent.includes('D1/Alpha'));
-    let opened;
-    win.open = href => { opened = href; };
+    const box = doc.querySelector('#inline-browser');
+    const popups = [], requests = [];
+    win.open = href => popups.push(href);
+    win.fetch = async url => {
+      requests.push(url);
+      return {ok:true, text:async () => 'theorem pinned : True := trivial'};
+    };
+    card.querySelector('a').click();
+    assert.equal(box.querySelector('.ib-frame').src, paper.paper_url);
     sourceButton.click();
-    assert.equal(opened,paper.source.url);
+    await settle();
+    assert.deepEqual(popups, []);
+    assert.deepEqual(requests, [`https://raw.githubusercontent.com/${repository}/${revision}/D1/Alpha.lean`]);
+    assert.equal(box.querySelector('.ib-url').textContent, paper.source.url);
+    assert.match(box.querySelector('.ib-native').srcdoc, /theorem pinned/);
+    box.querySelector('[data-ib="back"]').click();
+    assert.equal(box.querySelector('.ib-frame').src, paper.paper_url);
+    box.querySelector('[data-ib="forward"]').click();
+    assert.equal(box.querySelector('[data-ib-out]').href, paper.source.url);
+    box.querySelector('[data-ib="close"]').click();
+    assert.equal(card.hidden, false);
     [...card.querySelectorAll('button')].find(b => b.textContent.includes('Frozen proposition')).click();
     assert.match(card.textContent,/Frozen proposition/);
     assert.ok(card.querySelector('a').href.includes(id));
     [...card.querySelectorAll('button')].find(b => b.textContent.includes('Published paper')).click();
     assert.equal(card.querySelector('a').href,paper.paper_url);
+    win.openMathesisPaper({...paper, paper_url:'javascript:void(0)',
+      source:{module:'D1/Alpha',url:'https://user@example.com/path'}});
+    assert.equal(card.querySelector('a'), null);
+    assert.doesNotMatch(card.textContent, /D1\/Alpha/);
+    assert.match(card.textContent, /Frozen proposition/);
   } finally { dom.window.close(); }
 });
+
+test('Ship publishes current-camera hits, enters the real cluster and returns to the same stop', async () => {
+  const {dom,win,doc,scene} = await boot({reduced:true});
+  try {
+    const {holoCam,lean4human,truthNebula,truthAtlasFull,truthGrowth,galaxyDetail} = scene;
+    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
+    win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[],
+      problems:[['L4H-open',0,3,'Open problem',-1,'','',0]]});
+    const cluster = {id:3, name:'Geometry', count:1};
+    const canvas = doc.querySelector('#holo-3d');
+    const pointer = (type,x,y) => canvas.dispatchEvent(new win.PointerEvent(type,{
+      bubbles:true, pointerId:1, pointerType:'mouse', clientX:x, clientY:y
+    }));
+    const tap = (x,y) => { pointer('pointerdown',x,y); pointer('pointerup',x,y); };
+    holoCam.projectedTowers.set('direction',{x:50,y:60,r:30});
+    galaxyDetail.picks = [{kind:'star',x:50,y:60}];
+    win.applyLayer('ship');
+    assert.equal(holoCam.projectedTowers.size,0);
+    assert.equal(galaxyDetail.picks.length,0);
+    Object.assign(truthNebula, {clusters:[cluster],release:'r',counts:{truth_nodes:1},stars:[[70,60,0,1]]});
+    Object.assign(truthAtlasFull, {loaded:true,data:{truth_release_digest:'r',counts:{truth_nodes:1},
+      centers:{3:[400,200,0]},nodes:[250,200,0,3,0]}});
+    const gl = holoCam.gl = {
+      project:(x,y)=>({x,y,s:1}), mapAtlasPoint:(x,y)=>[x*1000,y*1000,0],
+      skyClusters:[{cl:cluster,x:70,y:60,z:0}],mapSkyPoint:(x,y)=>[x*1000,y*1000,0]
+    };
+    const pose = {pos:[50,60,0],scale:1,stern:1};
+    win.projectSurveyTargets(gl,pose,640,480);
+    pointer('pointermove',50,60);
+    assert.equal(doc.querySelector('#hive-board').style.cursor,'pointer');
+    tap(50,60);
+    assert.equal(doc.querySelector('#vessel-card').hidden,false);
+    doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(doc.querySelector('#vessel-card').hidden,true);
+    const nav = lean4human.survey.nav;
+    nav.since = 100;
+    tap(250,200);
+    assert.equal(truthGrowth.manualFocus.cid,3);
+    assert.equal(win.followingShip(),false);
+    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/飞船/);
+    win.pauseSurveyClock(nav,200,true);
+    win.pauseSurveyClock(nav,4200,true);
+    win.pauseSurveyClock(nav,10200,false);
+    assert.equal(10200-nav.since,100);
+    doc.querySelector('#galaxy-back-btn').click();
+    assert.ok(win.followingShip());
+    assert.equal(lean4human.survey.nav,nav);
+    assert.equal(holoCam.projectedGalaxies.size,0);
+    truthAtlasFull.data.truth_release_digest='old';
+    win.projectSurveyTargets(gl,pose,640,480);
+    assert.equal(holoCam.projectedGalaxies.get(3).x,70);
+    win.applyLayer('station');
+    assert.equal(lean4human.screen,null);
+    assert.equal(holoCam.projectedGalaxies.size,0);
+  } finally { dom.window.close(); }
+});
+
+for (const layer of ['station', 'galaxy', 'ship']) {
+  test(`${layer} canvas distinguishes taps, slow drags and pinches and ignores controls`, async () => {
+    const {dom, win, doc, scene} = await boot({reduced:true});
+    try {
+      const {holoCam, shipView, lean4human} = scene;
+      const canvas = doc.querySelector('#holo-3d');
+      const board = doc.querySelector('#hive-board');
+      const reader = doc.querySelector('#inline-browser');
+      const pointer = (type, x, id=1, target=canvas) => target.dispatchEvent(new win.PointerEvent(type, {
+        bubbles:true, pointerType:'touch', pointerId:id, clientX:x, clientY:100
+      }));
+      const wheel = target => target.dispatchEvent(new win.WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:100}));
+      const reset = target => target.dispatchEvent(new win.MouseEvent('dblclick', {bubbles:true}));
+      const camera = () => layer === 'ship' ? [shipView.yaw, shipView.zoom] : [holoCam.targetYaw, holoCam.targetDist];
+      win.eval(await readFile(new URL('../site/assets/frontier.js', import.meta.url), 'utf8'));
+      win.initLean4Human({synced_at:stamp, counts:{}, discoverers:[], problems:[['L4H-test',0,0,'Open problem',-1,'','',0]]});
+      doc.querySelector(`button[data-layer="${layer}"]`).click();
+      lean4human.lit = [{x:100, y:100, r:17, index:0}];
+      const home = camera();
+      pointer('pointerdown', 100);
+      pointer('pointerup', 101);
+      assert.equal(reader.hidden, false);
+      reader.querySelector('[data-ib="close"]').click();
+
+      // Each move is tiny and the release is still over the proposition.
+      pointer('pointerdown', 100);
+      for (let x=101; x<=110; x++) pointer('pointermove', x);
+      pointer('pointerup', 110);
+      assert.equal(reader.hidden, true);
+      assert.notEqual(camera()[0], home[0]);
+      pointer('pointerdown', 100);
+      pointer('pointerdown', 200, 2);
+      pointer('pointermove', 225, 2);
+      pointer('pointerup', 225, 2);
+      pointer('pointerup', 100);
+      assert.ok(camera()[1] < home[1]);
+      assert.equal(reader.hidden, true, 'lifting the stationary finger must not activate a target');
+      const moved = camera();
+      const control = doc.querySelector('#survey-select');
+      pointer('pointerdown', 100, 1, control);
+      assert.equal(board.classList.contains('is-dragging'), false);
+      assert.equal(wheel(control), true);
+      reset(control);
+      assert.deepEqual(camera(), moved);
+      assert.equal(wheel(canvas), false);
+      assert.ok(camera()[1] > moved[1]);
+      reset(canvas);
+      assert.deepEqual(camera(), home);
+
+      for (const cancel of ['pointercancel', 'lostpointercapture', 'blur', 'switch']) {
+        pointer('pointerdown', 100);
+        assert.ok(board.classList.contains('is-dragging'));
+        if (cancel === 'switch') doc.querySelector(`button[data-layer="${layer === 'ship' ? 'station' : 'ship'}"]`).click();
+        else if (cancel === 'blur') win.dispatchEvent(new win.Event('blur'));
+        else pointer(cancel, 100);
+        assert.equal(board.classList.contains('is-dragging'), false, cancel);
+        pointer('pointerup', 100);
+        assert.equal(reader.hidden, true, cancel);
+      }
+    } finally { dom.window.close(); }
+  });
+}

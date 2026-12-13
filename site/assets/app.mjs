@@ -3403,9 +3403,6 @@ const holoCam = {
   gazeX: -5.30,
   gazeZ: -2.95,
   dragging: false,
-  dragMoved: false,
-  lastX: 0,
-  lastY: 0,
   time: 0,
   bootAge: 0,
   raf: 0,
@@ -3824,9 +3821,9 @@ function frontierForEngine() {
 
 function frontierWorld(index) {
   const s = holoCam.gl.frontierStars?.[index];
-  const marker = state.layer === 'ship' && lean4human.survey?.markers?.get(index);
+  const marker = followingShip() && lean4human.survey?.markers?.get(index);
   if (marker) return marker;
-  if (s && state.layer === 'ship' && surveyAtlasReady()) {
+  if (s && followingShip() && surveyAtlasReady()) {
     const center = surveyCenter(s[3]);
     const old = skyCluster(s[3]);
     // Ledger markers retain their relative offsets, independent of the DAG edges.
@@ -3862,12 +3859,12 @@ function vesselStation(target, mesh, scale) {
   const star = frontierWorld(target.index);
   if (!star) return null;
   const sc = skyCluster(target.cid);
-  const centre = state.layer === 'ship' && surveyAtlasReady() ? surveyCenter(target.cid)
+  const centre = followingShip() && surveyAtlasReady() ? surveyCenter(target.cid)
     : sc ? holoCam.gl.applyGather([sc.x, sc.y, sc.z], target.cid) : [0, star[1], 0];
   const flat = unit3([star[0] - centre[0], 0, star[2] - centre[2]]);
   const out = unit3([flat[0] * 0.38, 1, flat[2] * 0.38]);
   const gap = mesh.nose * scale + 1.25;
-  if (state.layer === 'ship' && target.part) return { star, pos:[star[0],star[1]+gap+.55,star[2]] };
+  if (followingShip() && target.part) return { star, pos:[star[0],star[1]+gap+.55,star[2]] };
   return { star, pos: star.map((v, i) => v + out[i] * gap) };
 }
 
@@ -3879,7 +3876,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   if (!api || !gl || !lean4human.patrol.length || !gl.frontierStars?.length) return null;
   const mesh = gl.setVesselCrew(crew, lean4human.docked);
   if (!mesh) return null;
-  const tracking = state.layer === 'ship';
+  const tracking = followingShip();
   const want = tracking ? 1 : galaxyFocused || holoCam.fullAtlasAlpha > 0.35 ? 0 : clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
   lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
   const scale = api.vesselScale(crew);
@@ -4318,7 +4315,7 @@ function drawCrewSky(ctx, w, h, isLight, isBlueprint, maxSafeX) {
   ctx.restore();
 }
 
-// The picked discoverer's proposition under the pointer.
+// The projected ledger propositions in the current frame (crew or survey).
 function litHitAt(lx, ly) {
   let best = null, bestD = Infinity;
   for (const p of lean4human.lit) {
@@ -4330,7 +4327,7 @@ function litHitAt(lx, ly) {
 
 function litHint(index) {
   const lines = frontierTargetLines(frontierApi().row(lean4human.data.problems[index], index));
-  return `${lines[0]} · ${lines[1]} · ${L('点击打开署名回执 ↗', 'Click for its inscription ↗')}`;
+  return `${lines[0]} · ${lines[1]} · ${L('查看命题', 'View proposition')}`;
 }
 
 function frontierCardPosition(anchor) {
@@ -4358,11 +4355,12 @@ function openMathesisPaper(paper, anchor) {
   }
   if (paper.source) {
     const source = paper.source;
-    const idx = source.revision === truthNebula.sourceCommit ? truthNebula.proofModules[source.module] : undefined;
-    actions.push({
+    const idx = source.revision && source.revision === truthNebula.sourceCommit
+      ? truthNebula.proofModules?.[source.module] : undefined;
+    if (Number.isInteger(idx) || safeURL(source.url) !== '#') actions.push({
       label: L('论文 Lean 来源 · ', 'Paper Lean source · ') + source.module,
       title: source.revision,
-      open: () => Number.isInteger(idx) ? openFrontierModule(idx, at) : window.open(source.url, '_blank', 'noopener')
+      open: () => Number.isInteger(idx) ? openFrontierModule(idx, at) : openInlineBrowser(source.url)
     });
   }
   renderGalaxyNodeCard({ badge: 'Mathesis', title: paper.title, module: paper.work,
@@ -4376,7 +4374,10 @@ function openLitProblem(index, anchor) {
   const href = frontierApi().problemUrl(curLang(), id);
   const edges = lean4human.uses?.byProblem.get(id) || [];
   const papers = (lean4human.data.mathesis?.papers || []).filter(paper => paper.targets.some(target => target.problem === id));
-  if (!edges.length && !papers.length) { window.open(href, '_blank', 'noopener'); return; }
+  if (!edges.length && !papers.length) {
+    openInlineBrowser(href);
+    return;
+  }
   const { at, bounds } = frontierCardPosition(anchor);
   const actions = edges.map(edge => ({
     label: L('使用 ', 'Uses ') + edge.path,
@@ -4664,7 +4665,7 @@ function towerCraft() {
 // What the pointer is on: the hull, the lit proposition or the tower.
 function vesselHitAt(lx, ly) {
   const sc = lean4human.screen;
-  if (!sc || (lean4human.alpha < 0.3 && holoCam.stationAlpha < 0.5)) return null;
+  if (!sc) return null;
   if (sc.ship && Math.hypot(lx - sc.ship.x, ly - sc.ship.y) < sc.ship.r) return { kind: 'ship', x: sc.ship.x, y: sc.ship.y };
   if (sc.star && Math.hypot(lx - sc.star.x, ly - sc.star.y) < 16) return { kind: 'star', x: sc.star.x, y: sc.star.y };
   if (sc.tower && Math.hypot(lx - sc.tower.x, ly - sc.tower.y) < sc.tower.r) return { kind: 'tower', x: sc.tower.x, y: sc.tower.y };
@@ -5636,9 +5637,11 @@ function updateGalaxyBackBar() {
   bar.hidden = !inGalaxy;
   if (!inGalaxy) return;
   const inNode = Boolean(galaxyDetail.selectedKey || galaxyDetail.selectedNode);
-  backBtn.textContent = inNode ? tr('back_galaxy', '← 返回星系') : tr('back_panorama', '← 返回全景');
+  const ship = state.layer === 'ship';
+  backBtn.textContent = inNode ? tr('back_galaxy', '← 返回星系')
+    : ship ? L('← 返回飞船', '← Back to Ship') : tr('back_panorama', '← 返回全景');
   if (homeBtn) {
-    homeBtn.textContent = tr('home_panorama', '返回全景');
+    homeBtn.textContent = ship ? L('返回飞船', 'Back to Ship') : tr('home_panorama', '返回全景');
     homeBtn.hidden = !inNode;
   }
 }
@@ -5646,7 +5649,12 @@ function updateGalaxyBackBar() {
 function exitGalaxyMainView(now = performance.now()) {
   closeGalaxyNodeCard();
   holoCam.galaxyZoomScale = 1.0;
-  if (truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) {
+  if (state.layer === 'ship') {
+    // The survey takes over immediately, without the panorama's fade-out.
+    truthGrowth.manualFocus = null;
+    if (lean4human.picked != null) closeVesselCard();
+    clearSceneTargets();
+  } else if (truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) {
     truthGrowth.manualFocus.closing = true;
     truthGrowth.manualFocus.closeStart = now;
   }
@@ -5885,11 +5893,8 @@ function renderGalaxyNodeCard(info, x, y, bounds) {
   if (info.meta?.length) parts.push(element('p', info.meta.join(' · '), 'gnc-meta'));
   const actions = element('div', '', 'gnc-actions');
   if (info.href) {
-    const link = element('a', info.linkLabel || tr('lean_source_btn', '查看 Lean 源码 ↗'), 'gnc-link');
-    link.href = info.href;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    actions.append(link);
+    const link = external(info.linkLabel || tr('lean_source_btn', '查看 Lean 源码 ↗'), info.href, 'gnc-link');
+    if (link.getAttribute('href') !== '#') actions.append(link);
   }
   const reverse = lean4human.uses?.byNode.get(info.starIdx) || [];
   for (const action of [...(info.actions || []), ...reverse.map(edge => ({
@@ -6323,9 +6328,12 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
         : `◆ 新加入 ${freshHere}${details ? ' · ○ 枢纽定理' : ''}${plan?.neighbors.length ? ` · 聚集 ${plan.neighbors.length} 个相关星系` : ''} · 点击节点聚焦 · 捏合/滚轮缩回全景`);
   ctx.lineWidth = 3.2;
   ctx.strokeStyle = halo;
-  ctx.strokeText(legend, w * 0.5, 98);
+  const compactLegend = crew && !selPick ? '@' + crew.login
+    : selPick ? L('已聚焦节点', 'Focused node') : L(`新增 ${freshHere}`, `${freshHere} new`);
+  const caption = w <= 700 ? compactLegend : legend;
+  ctx.strokeText(caption, w * 0.5, 98, w - 28);
   ctx.fillStyle = rgba((freshHere || crew) && !selPick ? gold : col, 0.92);
-  ctx.fillText(legend, w * 0.5, 98);
+  ctx.fillText(caption, w * 0.5, 98, w - 28);
   ctx.restore();
 }
 
@@ -7701,9 +7709,11 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
       : (isEn()
           ? `⟡ Truth Galaxy · ${name} (${(manual.cluster.count || 0).toLocaleString()} verified theorems)`
           : `⟡ 真值星系 · ${name}（${(manual.cluster.count || 0).toLocaleString()} 冻结定理）`);
-    ctx.strokeText(ttl, cxTop, 60);
+    const title = isCompactMobile ? `${name} · ${(manual.cluster.count || 0).toLocaleString()}` : ttl;
+    const titleY = isCompactMobile ? 83 : 60;
+    ctx.strokeText(title, cxTop, titleY, w - 24);
     ctx.fillStyle = rgba(col, 1);
-    ctx.fillText(ttl, cxTop, 60);
+    ctx.fillText(title, cxTop, titleY, w - 24);
     ctx.font = '700 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
     const sub = recentNames.length
       ? (isEn()
@@ -7712,9 +7722,11 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
       : (isEn()
           ? `${manual.cluster.en || manual.cluster.name.toUpperCase()} · Click empty space or Esc for panorama`
           : `${manual.cluster.en || manual.cluster.name.toUpperCase()} · 暂无新冻结模块 · 点击或 Esc 返回全景`);
-    ctx.strokeText(sub, cxTop, 80);
-    ctx.fillStyle = isLight ? rgba(col, 0.90) : rgba([220, 255, 240], 0.88);
-    ctx.fillText(sub, cxTop, 80);
+    if (!isCompactMobile) {
+      ctx.strokeText(sub, cxTop, 80, w - 24);
+      ctx.fillStyle = isLight ? rgba(col, 0.90) : rgba([220, 255, 240], 0.88);
+      ctx.fillText(sub, cxTop, 80, w - 24);
+    }
     ctx.restore();
   }
   ctx.restore();
@@ -9232,6 +9244,8 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
       count++;
       const p = node.p = gl.project(...node.xyz);
       if (!p || p.x<0 || p.x>gl.cssW || p.y<0 || p.y>gl.cssH) continue;
+      const cid = atlas.nodes[node.id * 5 + 3];
+      holoCam.galaxyFootprints.get(cid)?.pts.push([p.x,p.y]);
       const heat = Math.max(0,1-(radius-node.distance)/.56);
       const r = (small ? .6 : 1) * (.95+Math.min(1,node.degree*.13)+heat*1.4);
       ctx.globalAlpha=fade*density*(.28+.59*heat);
@@ -9382,6 +9396,7 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   const points = stops.map(stop => gl.project(...survey.markers.get(stop.index)));
   if (points.some(p=>!p)) { box.hidden = true; return; }
   const [a,b] = points;
+  points.forEach((p, i) => lean4human.lit.push({ x: p.x, y: p.y, r: 17, index: stops[i].index }));
   const small = width < 680;
   box.hidden = false;
   const title = $('#survey-topic');
@@ -9487,7 +9502,25 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
 }
 
 // Keep the observer's orbit relative to the moving research field.
-const shipView = { yaw:0, pitch:0, zoom:1, pointers:new Map() };
+const shipView = { yaw:0, pitch:0, zoom:1 };
+function followingShip() {
+  return state.layer === 'ship' && !state.focused && !galaxyCameraFocus();
+}
+
+function clearSceneTargets() {
+  lean4human.screen = null;
+  lean4human.lit = [];
+  holoCam.projectedTowers.clear();
+  holoCam.projectedGalaxies.clear();
+  holoCam.projectedLanterns = [];
+  holoCam.galaxyFootprints = new Map();
+  galaxyDetail.picks = [];
+}
+
+function pauseSurveyClock(nav, now, paused) {
+  if (nav.pausedAt != null && nav.since) nav.since += now - nav.pausedAt;
+  nav.pausedAt = paused ? now : null;
+}
 function zoomShip(factor) {
   shipView.zoom = Math.max(.8, Math.min(1.85, shipView.zoom * factor));
 }
@@ -9521,8 +9554,41 @@ function drawSurveyWake(ctx,gl,pose,ice) {
   ctx.restore();
 }
 
+// Survey and panorama have different layouts. Publish only current-camera hits
+// and use the shared cluster id, never a full-atlas offset as a sample index.
+function projectSurveyTargets(gl, pose, width, height) {
+  const ship = gl.project(...pose.pos);
+  lean4human.screen = {
+    ship: ship && { x: ship.x, y: ship.y, r: Math.max(34, ship.s * pose.scale * pose.stern * .85) }
+  };
+  const atlas = surveyAtlasReady() && truthAtlasFull.data;
+  for (const cl of truthNebula.clusters) {
+    if (cl.name === 'Other') continue;
+    const sky = skyCluster(cl.id);
+    const center = atlas ? surveyCenter(cl.id) : sky && [sky.x, sky.y, sky.z];
+    const p = center && gl.project(...center);
+    if (!p) continue;
+    holoCam.projectedGalaxies.set(cl.id, { cl, x:p.x, y:p.y, lx:p.x, ly:p.y, col:galaxyInk(cl.id, false) });
+    holoCam.galaxyFootprints.set(cl.id, { x0:0, x1:width, y0:0, y1:height, pts:[] });
+  }
+  // Bound the cost even on the full atlas. Include the actual scan below.
+  const count = atlas ? atlas.nodes.length / 5 : truthNebula.stars.length;
+  const step = Math.max(1, Math.ceil(count / 1200));
+  for (let i = 0; i < count; i += step) {
+    const row = atlas ? atlas.nodes : truthNebula.stars[i];
+    const k = atlas ? i * 5 : 0;
+    const cid = row[k + 3];
+    const footprint = holoCam.galaxyFootprints.get(cid);
+    if (!footprint) continue;
+    const x = row[k]/1000, y = row[k+1]/1000, z = row[k+2]/1000;
+    const p = gl.project(...(atlas ? gl.mapAtlasPoint(x,y,z) : gl.mapSkyPoint(x,y,z,cid)));
+    if (p && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height) footprint.pts.push([p.x,p.y]);
+  }
+}
+
 function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
   gl.setGather([]);
+  clearSceneTargets();
   const panel = $('#scifi-log-wall').getBoundingClientRect();
   const width = w > 980 && panel.left > w*.45 && !$('#research-room').classList.contains('is-hud-zen') ? panel.left-12 : w;
   const survey = lean4human.survey;
@@ -9560,6 +9626,7 @@ function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
   gl.render({t:holoCam.time, themeIdx, entities:[], quiet:pose.still, stationAlpha:0, galaxyAlpha:1, galaxyBoost:1,
     fullAtlasAlpha:surveyAtlasReady() ? 1 : 0, galaxyFocused:true, detailLevel:!renderBudget.compact, survey:true, vessel:pose, craft:craft ? [craft] : []});
   ctx.clearRect(0,0,w,h);
+  projectSurveyTargets(gl, pose, width, h);
   const {target, hold, beam, holding} = pose;
   const recorded = !!target.status && holding && hold >= .35;
   if (recorded) survey.lit.add(target.index);
@@ -9608,6 +9675,7 @@ function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
   if (crossing) $('#survey-route').hidden = true;
   else drawSurveyRoute(gl,ctx,survey,current,width,h,time,themeIdx,pose);
   const p = holding && gl.project(...pose.star);
+  if (p && !target.part) lean4human.lit.push({ x:p.x, y:p.y, r:17, index:target.index });
   const emitter = gl.project(...pose.lamp);
   const ice = themeIdx===1 ? '#8aff99' : themeIdx===2 ? '#00699b' : '#4af6ff';
   if (pose.departure) drawSurveyWake(ctx,gl,pose,ice);
@@ -9618,6 +9686,7 @@ function drawSurvey(gl, ctx, w, h, nowMs, stepDt, themeIdx) {
     const point = world && gl.project(...world);
     if (!point || point.x<0 || point.x>width || point.y<0 || point.y>h) continue;
     const active = index === target.index && recorded;
+    if (!lean4human.lit.some(p => p.index === index)) lean4human.lit.push({ x:point.x, y:point.y, r:9, index });
     const flare = active && !pose.still ? Math.exp(-(hold-.35)*9) : 0;
     const size = active ? 22+36*flare : 9;
     ctx.save();
@@ -9756,6 +9825,11 @@ function drawHolo3DFrame(dt = 0.016) {
   const stageAspect = Math.max(0.4, (w - rightGutter - leftDock) / Math.max(1, h));
   const gatherPlan = galaxyFrame ? galaxyGatherPlanFor(galaxyCam.cid, galaxyFrame, fovY, stageAspect) : null;
   const nowMs = performance.now();
+  const surveyNav = lean4human.survey?.nav;
+  if (state.layer === 'ship' && surveyNav) {
+    pauseSurveyClock(surveyNav, nowMs, Boolean(galaxyFrame || state.focused || holoCam.dragging ||
+      !$('#vessel-card').hidden || !$('#galaxy-node-card').hidden || !$('#inline-browser').hidden));
+  }
   const eligible = growthInsetAllowed({ mode: state.mode, layer: state.layer,
     focusedDepartment: state.focused, manual: Boolean(truthGrowth.manualFocus) });
   const activeGrowth = stepTruthGrowth(nowMs);
@@ -10042,7 +10116,7 @@ function drawHolo3DFrame(dt = 0.016) {
     if (state.layer === 'ship' && surveyAtlasReady() && holoCam.gl.syncFullAtlas) {
       holoCam.gl.syncFullAtlas(truthAtlasFull.data, themeIdx);
     }
-    if (state.layer === 'ship' && !state.focused && truthNebula.loaded && typeof StationCurves !== 'undefined') {
+    if (followingShip() && truthNebula.loaded && typeof StationCurves !== 'undefined') {
       drawSurvey(holoCam.gl,ctx,w,h,nowMs,stepDt,themeIdx);
       return;
     }
@@ -11762,7 +11836,15 @@ function startHoloLoop() {
 
 // Disciplined 3D Camera Drag (Clamped within tasteful command arc — never tangled!) & Direct 3D Entity Picking
 const boardEl = $('#hive-board');
-if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
+const boardPointers = new Map();
+function endBoardGesture(id) {
+  if (id == null) boardPointers.clear();
+  else boardPointers.delete(id);
+  holoCam.dragging = boardPointers.size > 0;
+  boardEl.classList.toggle('is-dragging', holoCam.dragging);
+}
+
+if (boardEl) {
   let hoveredLabel = null;
   function setHoveredLabel(id) {
     const cell = state.cells.get(id) || null;
@@ -11775,7 +11857,11 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
     hoveredLabel = cell;
     cell?.button.classList.add('is-label-hover');
   }
-  boardEl.addEventListener('pointerleave', () => setHoveredLabel(null));
+  const canvas = $('#holo-3d');
+  boardEl.addEventListener('pointerleave', () => {
+    setHoveredLabel(null);
+    canvas.removeAttribute('title');
+  });
   window.addEventListener('blur', () => setHoveredLabel(null));
   const hitTowerAt = (clientX, clientY) => {
     const rect = boardEl.getBoundingClientRect();
@@ -11822,32 +11908,23 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
     return best;
   };
 
-  const shipControl = e => e.target.closest('a, button, select, input, nyx-assistant, .scene-controls, .scifi-log-wall, .department-panel, .galaxy-node-card');
-  const shipPointers = shipView.pointers;
-  const endShipGesture = e => {
-    if (e.pointerId == null) shipPointers.clear();
-    else shipPointers.delete(e.pointerId);
-    if (!shipPointers.size && !holoCam.dragging) boardEl.classList.remove('is-dragging');
-  };
-  boardEl.addEventListener('lostpointercapture', endShipGesture);
-  window.addEventListener('blur', endShipGesture);
-  window.addEventListener('pointercancel', endShipGesture);
+  const boardControl = e => e.target.closest('nyx-assistant, a, button, select, input, textarea, summary, .scene-controls, .department-lens, .scifi-log-wall, .department-panel, .galaxy-node-card, .genesis-scrub-bar, .intro-cinema-pill, .telemetry-dock, .inline-browser');
+  const outsideTap = (point, e) => Math.hypot(e.clientX - point.startX, e.clientY - point.startY) > 5;
+  boardEl.addEventListener('lostpointercapture', e => endBoardGesture(e.pointerId));
+  window.addEventListener('pointercancel', e => endBoardGesture(e.pointerId));
+  window.addEventListener('blur', () => endBoardGesture());
   boardEl.addEventListener('pointerdown', e => {
-    if (state.layer === 'ship') {
-      if (e.button !== 0 || state.focused || shipControl(e)) return;
-      boardEl.setPointerCapture(e.pointerId);
-      shipPointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
-      boardEl.classList.add('is-dragging');
-      return;
-    }
-    if (e.button !== 0 || state.focused || e.target.closest('nyx-assistant, button, a, .department-lens, .scifi-log-wall, .department-panel, .galaxy-node-card, .genesis-scrub-bar, .intro-cinema-pill')) return;
+    if (e.button !== 0 || state.focused || boardControl(e)) return;
     setHoveredLabel(null);
     skipIntroCinema();
     stopCinemaDirector();
+    const { clientX: x, clientY: y } = e;
+    const multi = boardPointers.size > 0;
+    for (const point of boardPointers.values()) point.moved = true;
+    boardPointers.set(e.pointerId, { x, y, startX: x, startY: y, moved: multi });
+    // Keep pointerup on the canvas even when a drag crosses a panel.
+    e.target.setPointerCapture?.(e.pointerId);
     holoCam.dragging = true;
-    holoCam.dragMoved = false;
-    holoCam.lastX = e.clientX;
-    holoCam.lastY = e.clientY;
     boardEl.classList.add('is-dragging');
   });
 
@@ -11855,47 +11932,38 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
     if (e.target !== $('#holo-3d') || state.focused || galaxyDetail.picks.length || e.pointerType === 'touch') {
       setHoveredLabel(null);
     }
-    if (state.layer === 'ship') {
-      const point = shipPointers.get(e.pointerId);
+    if (holoCam.dragging) {
+      const point = boardPointers.get(e.pointerId);
       if (!point) return;
-      const x=e.clientX, y=e.clientY;
-      if (shipPointers.size === 1) {
-        const scale = e.pointerType === 'touch' ? .007 : .0042;
-        shipView.yaw -= (x-point.x)*scale;
-        shipView.pitch = Math.max(-.65,Math.min(.65,shipView.pitch+(y-point.y)*scale));
-      } else if (shipPointers.size === 2) {
-        const other = [...shipPointers.values()].find(p=>p!==point);
-        const before = Math.hypot(point.x-other.x,point.y-other.y);
-        const after = Math.hypot(x-other.x,y-other.y);
-        if (before>3 && after>3) zoomShip(before/after);
+      const { clientX: x, clientY: y } = e;
+      if (!point.moved && !outsideTap(point, e)) return;
+      point.moved = true;
+      if (boardPointers.size === 2) {
+        const other = [...boardPointers.values()].find(p => p !== point);
+        const before = Math.hypot(point.x - other.x, point.y - other.y);
+        const after = Math.hypot(x - other.x, y - other.y);
+        if (before > 3 && after > 3) handleBoardZoom(Math.log(before / after) / .008, true);
+      } else if (boardPointers.size === 1) {
+        const dx = Math.max(-160, Math.min(160, x - point.x));
+        const dy = Math.max(-160, Math.min(160, y - point.y));
+        if (followingShip()) {
+          shipView.yaw -= dx * .0042;
+          shipView.pitch = Math.max(-.65, Math.min(.65, shipView.pitch + dy * .0034));
+        } else {
+          const lp = LAYER_PRESETS[state.layer];
+          holoCam.targetYaw = Math.max(-.58, Math.min(.58, holoCam.targetYaw - dx * .0042));
+          holoCam.targetPitch = Math.max(lp.minPitch, Math.min(lp.maxPitch, holoCam.targetPitch + dy * .0034));
+        }
       }
-      point.x=x;
-      point.y=y;
+      point.x = x;
+      point.y = y;
       return;
     }
-    // Active Theory / Igloo subtle living cursor parallax
     if (window.innerWidth > 0 && window.innerHeight > 0) {
       holoCam.mouseNormX = (e.clientX / window.innerWidth - 0.5) * 2;
       const boardRect = boardEl.getBoundingClientRect();
       holoCam.pointerLocal = { x: e.clientX - boardRect.left, y: e.clientY - boardRect.top };
       holoCam.mouseNormY = (e.clientY / window.innerHeight - 0.5) * 2;
-    }
-    if (holoCam.dragging) {
-      const rawDx = e.clientX - holoCam.lastX;
-      const rawDy = e.clientY - holoCam.lastY;
-      if (!Number.isFinite(rawDx) || !Number.isFinite(rawDy)) return;
-      const dx = Math.max(-160, Math.min(160, rawDx));
-      const dy = Math.max(-160, Math.min(160, rawDy));
-      if (Math.abs(dx) + Math.abs(dy) > 3) holoCam.dragMoved = true;
-      holoCam.lastX = e.clientX;
-      holoCam.lastY = e.clientY;
-      // Smooth orbital drag around the 3D monolith plaza & 3D cosmic sky dome!
-      const lp = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
-      const nextYaw = holoCam.targetYaw - dx * 0.0042;
-      const nextPitch = holoCam.targetPitch + dy * 0.0034;
-      if (Number.isFinite(nextYaw)) holoCam.targetYaw = Math.max(-0.58, Math.min(0.58, nextYaw));
-      if (Number.isFinite(nextPitch)) holoCam.targetPitch = Math.max(lp.minPitch, Math.min(lp.maxPitch, nextPitch));
-      return;
     }
     // Shift + Glide across the celestial sky strums the Constellation Harp with silk trails!
     if (e.shiftKey && !state.focused && e.target === $('#holo-3d') && !state.quiet && !reduced) {
@@ -11913,7 +11981,10 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         }
       }
     }
-    if (!state.focused && e.target === $('#holo-3d') && lean4human.picked != null) {
+    // The survey has no panorama hint bar. Reuse its labels as native tooltips.
+    if (canvas.hasAttribute('title')) canvas.removeAttribute('title');
+    const showTitle = followingShip() && e.pointerType !== 'touch';
+    if (!state.focused && e.target === canvas && lean4human.lit.length) {
       const rect = boardEl.getBoundingClientRect();
       const lit = litHitAt(e.clientX - rect.left, e.clientY - rect.top);
       lean4human.litHover = lit ? lit.index : null;
@@ -11924,6 +11995,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         boardEl.style.cursor = 'pointer';
         const hint = $('#hive-hover-hint');
         if (hint) hint.textContent = litHint(lit.index);
+        if (showTitle) canvas.title = lean4human.data.problems[lit.index][3];
         return;
       }
     }
@@ -11959,6 +12031,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         boardEl.style.cursor = 'pointer';
         const hint = $('#hive-hover-hint');
         if (hint) hint.textContent = vesselHint(vHit);
+        if (showTitle) canvas.title = L('Lean4Human 母舰', 'The Lean4Human Mothership');
         return;
       }
       const rawHit = hitTowerAt(e.clientX, e.clientY);
@@ -11988,23 +12061,24 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         boardEl.style.cursor = gHit ? 'pointer' : 'grab';
         const hint = $('#hive-hover-hint');
         if (gHit && hint) {
+          if (showTitle) canvas.title = langGalaxyName(gHit.cl);
           hint.textContent = isEn()
             ? `⟡ ${langGalaxyName(gHit.cl)} Galaxy (${(gHit.cl.count || 0).toLocaleString()} verified theorems) · Click to inspect`
             : `⟡ ${gHit.cl.zh || gHit.cl.name} 星系（${(gHit.cl.count || 0).toLocaleString()} 冻结定理）· 点击设为主视角`;
         } else if (!gHit) {
-          updateHoverHint(state.hovered || state.selected);
+          if (followingShip()) updateLayerHint();
+          else updateHoverHint(state.hovered || state.selected);
         }
       }
     }
   }, { passive: true });
 
   window.addEventListener('pointerup', e => {
-    if (shipPointers.has(e.pointerId)) { endShipGesture(e); return; }
-    if (!holoCam.dragging) return;
-    const moved = holoCam.dragMoved;
-    holoCam.dragging = false;
-    boardEl.classList.remove('is-dragging');
-    if (!moved && !state.focused && e.target === $('#holo-3d') && lean4human.picked != null) {
+    const point = boardPointers.get(e.pointerId);
+    if (!point) return;
+    endBoardGesture(e.pointerId);
+    if (point.moved || outsideTap(point, e) || state.focused || e.target !== $('#holo-3d')) return;
+    if (lean4human.lit.length) {
       const rect = boardEl.getBoundingClientRect();
       const lit = litHitAt(e.clientX - rect.left, e.clientY - rect.top);
       if (lit) {
@@ -12012,7 +12086,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         return;
       }
     }
-    if (!moved && !state.focused && e.target === $('#holo-3d') && galaxyDetail.picks.length) {
+    if (galaxyDetail.picks.length) {
       const rect = boardEl.getBoundingClientRect();
       const node = pickGalaxyNode(galaxyDetail.picks, e.clientX - rect.left, e.clientY - rect.top);
       if (node) {
@@ -12030,7 +12104,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         return;
       }
     }
-    if (!moved && !state.focused && e.target === $('#holo-3d')) {
+    {
       const boardBox = boardEl.getBoundingClientRect();
       const vHit = vesselHitAt(e.clientX - boardBox.left, e.clientY - boardBox.top);
       if (vHit) {
@@ -12079,27 +12153,19 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
         }
       } else if (truthGrowth.manualFocus && !truthGrowth.manualFocus.closing) {
         exitGalaxyMainView(performance.now());
-      } else if (state.layer === 'galaxy' || (state.layer === 'station' && e.clientY < window.innerHeight * 0.56)) {
+      } else if (state.layer !== 'station' || e.clientY < window.innerHeight * 0.56) {
         // Clicking open starlight strums the celestial harp with a calm ripple & meteor (zero fake XP!)
         triggerSkyStrum(e.clientX, e.clientY);
       }
     }
   });
 
-  const stopBoardDrag = () => {
-    if (!holoCam.dragging) return;
-    holoCam.dragging = false;
-    boardEl.classList.remove('is-dragging');
-  };
-  window.addEventListener('pointercancel', stopBoardDrag);
-  window.addEventListener('blur', stopBoardDrag);
-
   boardEl.addEventListener('dblclick', e => {
-    if (state.layer === 'ship') {
-      if (!shipControl(e)) Object.assign(shipView,{yaw:0,pitch:0,zoom:1});
+    if (state.focused || boardControl(e)) return;
+    if (followingShip()) {
+      Object.assign(shipView, { yaw: 0, pitch: 0, zoom: 1 });
       return;
     }
-    if (state.focused || e.target.closest('nyx-assistant, button, a, .department-lens, .scifi-log-wall, .department-panel, .galaxy-node-card, .genesis-scrub-bar, .intro-cinema-pill')) return;
     skipIntroCinema();
     stopCinemaDirector();
     holoCam.galaxyZoomScale = 1.0;
@@ -12110,7 +12176,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   });
 
   const handleBoardZoom = (deltaY, ctrlKey, now = performance.now()) => {
-    if (state.layer === 'ship') {
+    if (followingShip()) {
       zoomShip(Math.exp(deltaY*(ctrlKey ? .008 : .0015)));
       return;
     }
@@ -12140,9 +12206,7 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   };
 
   boardEl.addEventListener('wheel', e => {
-    if (state.layer === 'ship' && shipControl(e)) return;
-    if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
-    if (!e.ctrlKey && e.target.closest('.galaxy-node-card')) return;
+    if (state.focused || boardControl(e)) return;
     e.preventDefault();
     handleBoardZoom(e.deltaY, Boolean(e.ctrlKey), performance.now());
   }, { passive: false });
@@ -12150,24 +12214,20 @@ if (boardEl && !/jsdom/i.test(navigator.userAgent || '')) {
   // Safari macOS native trackpad pinch support (gesturestart / gesturechange)
   let safariGestureScale = 1;
   boardEl.addEventListener('gesturestart', e => {
-    if (state.layer === 'ship' && shipControl(e)) return;
-    if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
-    if (state.layer !== 'ship') {
-      skipIntroCinema();
-      stopCinemaDirector();
-    }
+    if (state.focused || boardControl(e)) return;
+    skipIntroCinema();
+    stopCinemaDirector();
     e.preventDefault();
     safariGestureScale = e.scale || 1;
   }, { passive: false });
   boardEl.addEventListener('gesturechange', e => {
-    if (state.layer === 'ship' && shipControl(e)) return;
-    if (state.focused || e.target.closest('nyx-assistant, .department-panel, .telemetry-dock, .scifi-log-wall, .inline-browser')) return;
+    if (state.focused || boardControl(e)) return;
     e.preventDefault();
     const cur = e.scale || 1;
     const ds = safariGestureScale - cur;
     safariGestureScale = cur;
     // Safari can send native gestures alongside the two captured touches.
-    if (state.layer === 'ship' && shipPointers.size >= 2) return;
+    if (boardPointers.size >= 2) return;
     handleBoardZoom(ds * 55, true, performance.now());
   }, { passive: false });
 }
@@ -12222,21 +12282,27 @@ $('#genesis-close-btn')?.addEventListener('click', () => {
 function applyLayer(layer, audible = true) {
   stopCinemaDirector();
   const next = Object.hasOwn(LAYER_PRESETS,layer) ? layer : 'station';
-  if (state.layer !== next && (state.layer === 'ship' || next === 'ship')) {
-    shipView.pointers.clear();
-    holoCam.dragging = false;
-    boardEl.classList.remove('is-dragging');
+  if (state.layer !== next) {
+    endBoardGesture();
+    clearSceneTargets();
+    $('#holo-3d').removeAttribute('title');
+    holoCam.hoverGalaxyRecord = null;
+    holoCam.hoveredGalaxy = null;
+    holoCam.hoveredLantern = null;
+    lean4human.litHover = null;
     boardEl.style.cursor = '';
+  }
+  if (state.layer === 'ship' || next === 'ship') {
+    closeGalaxyNodeCard();
+    closeVesselCard();
+    truthGrowth.manualFocus = null;
+    updateGalaxyBackBar();
   }
   $('#survey').hidden = next !== 'ship';
   if (next === 'ship') {
     skipIntroCinema();
     if (state.focused) closeDepartmentLens();
     if (state.mode !== 'organization') setMode('organization');
-    closeGalaxyNodeCard();
-    closeVesselCard();
-    lean4human.screen = null;
-    truthGrowth.manualFocus = null;
     genesisScrub.open = genesisScrub.playing = false;
     genesisScrub.value = 1;
     updateGenesisScrubUI();
@@ -13608,6 +13674,20 @@ function closeInlineBrowser() {
   box.querySelector('.ib-native')?.removeAttribute('srcdoc');
 }
 
+// Resolve the clicked stop, not the moving ship's current destination. The source
+// link on the resulting card must still open the original page in the reader.
+function openSurveyProblem(link) {
+  if (!link.matches('#survey-route a, #survey-module')) return false;
+  let id;
+  try { id = decodeURIComponent(link.pathname.split('/').pop()); } catch { return false; }
+  const index = lean4human.problemIndices?.get(id);
+  if (index == null || link.href !== frontierApi().problemUrl(curLang(), id)) return false;
+  const rect = link.getBoundingClientRect();
+  const board = $('#hive-board').getBoundingClientRect();
+  openLitProblem(index, { x: rect.left + rect.width / 2 - board.left, y: rect.top + rect.height / 2 - board.top });
+  return true;
+}
+
 // Plain clicks on outside links open the built-in browser; modified clicks keep the
 // browser's own behaviour (new tab or window).
 document.addEventListener('click', event => {
@@ -13621,7 +13701,7 @@ document.addEventListener('click', event => {
   } catch {
     return;
   }
-  if (openInlineBrowser(href)) event.preventDefault();
+  if (openSurveyProblem(link) || openInlineBrowser(href)) event.preventDefault();
 });
 
 {
@@ -13651,7 +13731,7 @@ document.addEventListener('click', event => {
         doc.getElementById(decodeURIComponent(raw.slice(1)))?.scrollIntoView();
         return;
       }
-      if (!openInlineBrowser(link.href)) window.open(link.href, '_blank', 'noopener');
+      openInlineBrowser(link.href);
     });
   });
 }
@@ -13746,6 +13826,10 @@ document.addEventListener('keydown', event => {
     }
     if (galaxyDetail.selectedKey || !$('#galaxy-node-card')?.hidden) {
       closeGalaxyNodeCard();
+      return;
+    }
+    if (!$('#vessel-card').hidden) {
+      closeVesselCard();
       return;
     }
     if ($('#telemetry-dock')?.classList.contains('is-open')) closeDockDrawer();
