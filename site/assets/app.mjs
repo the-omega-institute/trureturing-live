@@ -4521,7 +4521,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
   }
 
   // 2. The proposition under the light and its ledger record.
-  if (ship && star && pose.beam > 0.2 && A > 0.3 && star.x > 18 && star.x < maxSafeX && star.y > 52 && star.y < h - 68) {
+  if (!followingShip() && ship && star && pose.beam > 0.2 && A > 0.3 && star.x > 18 && star.x < maxSafeX && star.y > 52 && star.y < h - 68) {
     const k = pose.beam * A;
     const col = pose.target.status ? gold : cyan;
     screen.star = { x: star.x, y: star.y };
@@ -4538,7 +4538,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.arc(star.x, star.y, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (!picked && !followingShip() && state.layer !== 'galaxy') {
+    if (!picked && state.layer !== 'galaxy') {
       const lines = frontierTargetLines(pose.target);
       ctx.font = '600 10.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
       const tw = Math.max(...lines.map(s => ctx.measureText(s).width)) + 18;
@@ -5745,7 +5745,7 @@ function galaxyCameraFocus() {
 }
 
 function growthInsetAllowed(view) {
-  return view.mode === 'organization' && !view.focusedDepartment && view.layer !== 'station' && !view.manual;
+  return view.mode === 'organization' && !view.focusedDepartment && !['station','ship'].includes(view.layer) && !view.manual;
 }
 
 // Trackpad pinch / scroll zoom while inside Galaxy Main View or a focused DAG node:
@@ -9307,6 +9307,8 @@ function placeStationLabels(labels, bounds) {
 
 function surveyStatus(message) {
   $('#survey-route').hidden = true;
+  $('#survey-topic').hidden = true;
+  if (!surveyOptions.hidden) toggleSurveyOptions(false);
   $('#survey-field').textContent = '';
   $('#survey-result').textContent = '';
   $('#survey-context').textContent = '';
@@ -9345,12 +9347,70 @@ $('#survey-stage').addEventListener('click', () => {
   truthGrowth.manualFocus = {cid:cluster.id,cluster,start:performance.now(),closing:false};
   updateGalaxyBackBar();
 });
-surveySelect.addEventListener('change', () => {
+const surveyOptions = $('#survey-options');
+function toggleSurveyOptions(open, restoreFocus = false) {
+  surveyOptions.hidden = !open;
+  surveySelect.setAttribute('aria-expanded', String(open));
+  if (open) surveyOptions.querySelector('[aria-current="true"]')?.focus();
+  else if (restoreFocus) surveySelect.focus({preventScroll:true});
+}
+
+function syncSurveyOptions(survey, start) {
+  $('#survey-topic').hidden = false;
+  if (survey.lang !== curLang()) {
+    survey.lang = curLang();
+    surveySelect.title = L('选择研究航线','Research route');
+    surveyOptions.setAttribute('aria-label',surveySelect.title);
+    surveyOptions.replaceChildren();
+    survey.route.forEach((entry,i)=>{
+      if (entry.part !== 1) return;
+      const button = element('button',entry.theme[curLang()]);
+      button.type = 'button';
+      button.value = String(i);
+      button.dataset.number = String(i/2+1).padStart(2,'0');
+      surveyOptions.append(button);
+    });
+  }
+  const selected = surveyOptions.querySelector('[aria-current="true"]');
+  if (selected?.value === String(start)) return;
+  selected?.removeAttribute('aria-current');
+  const current = surveyOptions.querySelector('button[value="'+start+'"]');
+  if (!current) return;
+  current.setAttribute('aria-current','true');
+  surveySelect.querySelector('span').textContent = current.dataset.number+' · '+current.textContent;
+}
+
+surveySelect.addEventListener('click',()=>toggleSurveyOptions(surveyOptions.hidden));
+surveyOptions.addEventListener('click', e=>{
+  const button = e.target.closest('button');
   const survey = lean4human.survey;
-  const at = Number(surveySelect.value);
-  if (survey?.route[at]?.part !== 1) return;
-  survey.nav = { at, to:null, since:performance.now() };
-  survey.lit.delete(survey.route[at].index);
+  if (!button || !survey) return;
+  const at = Number(button.value);
+  if (survey.route[at]?.part !== 1) return;
+  if (button.getAttribute('aria-current') !== 'true') {
+    survey.nav = {at,to:null,since:performance.now()};
+    survey.lit.delete(survey.route[at].index);
+    syncSurveyOptions(survey,at);
+  }
+  toggleSurveyOptions(false,true);
+});
+for (const event of ['pointerdown','focusin']) {
+  document.addEventListener(event,e=>{
+    if (!surveyOptions.hidden && !e.target.closest?.('#survey-options, #survey-select')) toggleSurveyOptions(false);
+  },true);
+}
+$('#survey').addEventListener('keydown',e=>{
+  if (surveyOptions.hidden) return;
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    toggleSurveyOptions(false,true);
+  } else if (surveyOptions.contains(e.target)) {
+    const delta = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-2,ArrowDown:2}[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    const index = [...surveyOptions.children].indexOf(e.target);
+    surveyOptions.children[index+delta]?.focus();
+  }
 });
 
 function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
@@ -9495,7 +9555,7 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   const target = survey.route[current];
   const start = current - target.part + 1;
   const stops = survey.route.slice(start, start+2);
-  if (!target.part) { box.hidden = true; return; }
+  if (!target.part) { box.hidden = true; $('#survey-topic').hidden = true; return; }
   const points = stops.map(stop => {
     const world = frontierWorld(stop.index);
     return world && gl.project(...world);
@@ -9507,31 +9567,14 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   const small = width < 680;
   box.hidden = false;
   const title = $('#survey-topic');
-  if (survey.lang !== curLang()) {
-    survey.lang = curLang();
-    surveySelect.setAttribute('aria-label', L('选择研究航线','Research route'));
-    surveySelect.replaceChildren();
-    survey.route.forEach((entry,i) => {
-      if (entry.part !== 1) return;
-      const n = String(i/2+1).padStart(2,'0');
-      surveySelect.add(new Option(n+' // '+entry.theme[curLang()], String(i)));
-    });
-  }
-  if (surveySelect.value !== String(start)) surveySelect.value=String(start);
+  syncSurveyOptions(survey,start);
   const action = title.querySelector('small');
-  const stopName = L(...target.stop);
-  const verb = survey.nav.to != null ? L('正在飞往','Approaching')
-    : !target.status ? L('探索开放问题','Exploring')
-    : survey.lit.has(target.index) ? L('已点亮','Lit')
-    : L('回放发现','Replaying');
-  const gold = themeIdx===2 ? '#985909' : '#ffd17e';
   const blue = themeIdx===2 ? '#126581' : themeIdx===1 ? '#8aff99' : '#75e5ff';
   const count = drawSurveySweep(ctx,gl,survey,pose,time,small,blue,themeIdx===2);
-  const detail = pose.holding && count ? L('星图扫描 '+count+' 节点','Scanning · '+count+' nodes') : '';
-  const caption = [verb,(!small || !detail) && stopName,detail].filter(Boolean).join(' · ');
+  const routes = surveyOptions.childElementCount;
+  const caption = !surveyOptions.hidden ? L(routes+' 条航线',routes+' routes')
+    : count ? L('扫描 '+count+' 节点','Scanning · '+count+' nodes') : '';
   if (action.textContent !== caption) action.textContent = caption;
-  title.style.left = width/2+'px';
-  title.style.top = (small ? 52 : Math.max(125,h*.15))+'px';
   ctx.save();
   if (points.every(visible)) {
     const [a,b] = points;
@@ -9547,7 +9590,7 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
   }
   const links = [...box.querySelectorAll('a')];
   links.forEach((link,i)=>{
-    const stop=stops[i], p=points[i];
+    const stop=stops[i];
     const done=survey.lit.has(stop.index);
     const active = current === start+i;
     if (link.dataset.current !== String(active)) link.dataset.current=String(active);
@@ -9568,21 +9611,6 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
       link.querySelector('span').textContent=verdict;
       link.dataset.lit=String(done);
     }
-    if (!visible(p)) return;
-    ctx.strokeStyle=done?gold:blue;
-    ctx.save();
-    const range=small?22:38;
-    ctx.globalAlpha = active ? .83 : .48;
-    ctx.lineWidth=1;
-    for(let j=0;j<4;j++){
-      const t=j*Math.PI/2+time*.17;
-      ctx.beginPath();ctx.arc(p.x,p.y,range,t,t+.75);ctx.stroke();
-    }
-    ctx.globalAlpha=.35;
-    ctx.beginPath();ctx.ellipse(p.x,p.y,range*1.72,range*.48,-.16,0,Math.PI*2);ctx.stroke();
-    ctx.restore();
-    ctx.lineWidth=1.5;
-    ctx.beginPath();ctx.arc(p.x,p.y,done?9:6,0,2*Math.PI);ctx.stroke();
   });
   layoutSurveyLinks(links,width,h);
   ctx.restore();
@@ -9653,7 +9681,7 @@ function followVesselCamera(gl, pose, view, width, w, time=0) {
 function drawSurveyOverlay(gl, ctx, width, h, pose, themeIdx, time) {
   const survey = lean4human.survey;
   const crossing = survey.route[survey.nav.at].theme !== pose.target.theme;
-  const {target, hold, beam, holding} = pose;
+  const {target, hold, holding} = pose;
   const recorded = !!target.status && holding && hold >= .35;
   if (recorded) survey.lit.add(target.index);
   const stage = !holding ? L('飞往下一站','IN TRANSIT') : target.status
@@ -9700,88 +9728,22 @@ function drawSurveyOverlay(gl, ctx, width, h, pose, themeIdx, time) {
     link.title = target.title;
     link.textContent = (!isEn() && target.question || target.title) + ' ↗';
   }
-  if (crossing) $('#survey-route').hidden = true;
+  if (crossing) {
+    $('#survey-route').hidden = true;
+    syncSurveyOptions(survey,current);
+    $('#survey-topic small').textContent = '';
+  }
   else drawSurveyRoute(gl,ctx,survey,current,width,h,time,themeIdx,pose);
   const p = holding && gl.project(...pose.star);
   if (p && !target.part) lean4human.lit.push({ x:p.x, y:p.y, r:17, index:target.index });
-  const emitter = gl.project(...pose.lamp);
-  const ice = themeIdx===1 ? '#8aff99' : themeIdx===2 ? '#00699b' : '#4af6ff';
-  if (pose.departure) drawSurveyWake(ctx,gl,pose,ice);
-  ctx.save();
-  if (themeIdx!==2) ctx.globalCompositeOperation='lighter';
+  if (pose.departure) drawSurveyWake(ctx,gl,pose,themeIdx===1 ? '#8aff99' : themeIdx===2 ? '#00699b' : '#4af6ff');
+  // Keep ledger hits on the real projected stars without painting a second, enlarged marker.
   for (const index of survey.lit) {
     const world = frontierWorld(index);
     const point = world && gl.project(...world);
     if (!point || point.x<0 || point.x>width || point.y<0 || point.y>h) continue;
-    const active = index === target.index && recorded;
-    if (!lean4human.lit.some(p => p.index === index)) lean4human.lit.push({ x:point.x, y:point.y, r:9, index });
-    const flare = active && !pose.still ? Math.exp(-(hold-.35)*9) : 0;
-    const size = active ? 22+36*flare : 9;
-    ctx.save();
-    ctx.translate(point.x,point.y);
-    const gold = themeIdx===2 ? '#a34d00' : '#ffc360';
-    const glow = ctx.createRadialGradient(0,0,0,0,0,size*2);
-    glow.addColorStop(0,gold+'f0');
-    glow.addColorStop(.24,gold+'62');
-    glow.addColorStop(1,gold+'00');
-    ctx.fillStyle = glow;
-    ctx.fillRect(-size*2,-size*2,size*4,size*4);
-    ctx.fillStyle = themeIdx===2 ? gold : '#fff8d3';
-    for (let i=0;i<4;i++) {
-      ctx.beginPath();ctx.moveTo(-size*.12,0);ctx.lineTo(0,-size);ctx.lineTo(size*.12,0);ctx.fill();
-      ctx.rotate(Math.PI/2);
-    }
-    if (flare>.004) {
-      ctx.strokeStyle=gold;
-      ctx.globalAlpha=Math.sqrt(flare);
-      ctx.beginPath();ctx.arc(0,0,14+100*(1-Math.sqrt(flare)),0,Math.PI*2);ctx.stroke();
-    }
-    ctx.restore();
+    if (!lean4human.lit.some(p=>p.index===index)) lean4human.lit.push({x:point.x,y:point.y,r:9,index});
   }
-  if (!target.part && p && emitter) {
-    const scan = recorded ? .24 : beam;
-    const radius = 12 + 14*(1-beam) + 1.5*Math.sin(time*4);
-    ctx.shadowColor=ice;
-    ctx.shadowBlur=8;
-    ctx.strokeStyle=recorded ? '#ffc360' : ice;
-    ctx.lineWidth=1.4;
-    for(let i=0;i<4;i++){
-      const start = i*Math.PI/2 + time*.55;
-      ctx.beginPath(); ctx.arc(p.x,p.y,radius,start,start+1.14);ctx.stroke();
-    }
-    ctx.globalAlpha=scan;
-    const offset = Math.sin(time*5)*7;
-    ctx.fillStyle=ice+'26';
-    ctx.beginPath(); ctx.moveTo(emitter.x,emitter.y); ctx.lineTo(p.x-9,p.y+offset); ctx.lineTo(p.x+9,p.y+offset); ctx.fill();
-    for (const size of [4,1.2]) {
-      ctx.strokeStyle = size>2 ? ice+'60' : ice;
-      ctx.lineWidth=size;
-      ctx.beginPath();ctx.moveTo(emitter.x,emitter.y);ctx.lineTo(p.x,p.y);ctx.stroke();
-    }
-    ctx.fillStyle = ice;
-    ctx.fillRect(p.x-10,p.y+offset,20,1.2);
-    if (target.status) {ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
-    ctx.globalAlpha=1;
-    ctx.globalCompositeOperation='source-over';
-    ctx.shadowBlur=0;
-    if (target.part) { ctx.restore(); return; }
-    const who = lean4human.crew[target.who]?.login;
-    const note = recorded ? [frontierVerdict(target.status),who && '@'+who].filter(Boolean).join(' · ')
-      : target.status ? L('回放 · 定位命题','Replay · locating') : L('待证 · 开放问题','Open problem');
-    ctx.font = '600 12px -apple-system, sans-serif';
-    const tw = ctx.measureText(note).width+18;
-    const side = p.x+tw+42<width ? 1 : -1;
-    const left = Math.max(4,Math.min(width-tw-4,side>0 ? p.x+36 : p.x-36-tw));
-    const ink = recorded ? '#ffd282' : '#8af5ff';
-    ctx.strokeStyle=ink;
-    ctx.beginPath();ctx.moveTo(p.x+side*14,p.y);ctx.lineTo(p.x+side*36,p.y-14);ctx.stroke();
-    ctx.fillStyle='rgba(4,12,23,.94)';
-    ctx.fillRect(left,p.y-27,tw,25);
-    ctx.fillStyle=ink;
-    ctx.textBaseline='middle';ctx.textAlign='left';
-    ctx.fillText(note,left+9,p.y-14);
-  }
-  ctx.restore();
 }
 function drawHolo3DFrame(dt = 0.016) {
   const canvas = $('#holo-3d');
@@ -9855,7 +9817,7 @@ function drawHolo3DFrame(dt = 0.016) {
   const nowMs = performance.now();
   const surveyNav = lean4human.survey?.nav;
   if (state.layer === 'ship' && surveyNav) {
-    pauseSurveyClock(surveyNav, nowMs, Boolean(galaxyFrame || state.focused || holoCam.dragging ||
+    pauseSurveyClock(surveyNav, nowMs, Boolean(galaxyFrame || state.focused || holoCam.dragging || !surveyOptions.hidden ||
       !$('#vessel-card').hidden || !$('#galaxy-node-card').hidden || !$('#inline-browser').hidden));
   }
   const eligible = growthInsetAllowed({ mode: state.mode, layer: state.layer,
@@ -12348,6 +12310,7 @@ function applyLayer(layer, audible = true) {
     updateGalaxyBackBar();
   }
   $('#survey').hidden = next !== 'ship';
+  if (!surveyOptions.hidden) toggleSurveyOptions(false);
   if (next === 'ship') {
     skipIntroCinema();
     if (state.focused) closeDepartmentLens();

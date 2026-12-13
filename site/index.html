@@ -11,13 +11,13 @@
   <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
   <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="stylesheet" href="assets/app.css?v=orbit15">
+  <link rel="stylesheet" href="assets/app.css?v=orbit16">
   <script defer src="assets/i18n.js?v=leanflight2"></script>
   <script defer src="assets/station-models.js?v=4"></script>
   <script defer src="assets/frontier.js?v=route10"></script>
   <script defer src="assets/three-curves.js"></script>
   <script defer src="assets/gl-engine.js?v=orbit15"></script>
-  <script type="module" src="assets/app.mjs?v=orbit15"></script>
+  <script type="module" src="assets/app.mjs?v=orbit16"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
@@ -117,7 +117,6 @@
         <canvas id="holo-gl" class="holo-gl-canvas" aria-hidden="true"></canvas>
         <canvas id="holo-3d" class="holo-3d-canvas" aria-hidden="true"></canvas>
         <div id="survey-route" hidden>
-          <div id="survey-topic"><select id="survey-select"></select><small></small></div>
           <a target="_blank" rel="noopener noreferrer"><strong></strong><span></span></a>
           <a target="_blank" rel="noopener noreferrer"><strong></strong><span></span></a>
         </div>
@@ -153,13 +152,23 @@
         <!-- Authentic Automated Cultivation Realm Progress + Tactile Sonar / Cinema / Genesis Console -->
         <div class="scene-controls">
           <div id="survey" hidden>
-            <button id="survey-stage" type="button" disabled></button>
-            <span id="survey-result"></span>
-            <a id="survey-module" target="_blank" rel="noopener noreferrer"></a>
-            <a id="survey-crew" target="_blank" rel="noopener noreferrer"></a>
-            <span id="survey-context"></span>
-            <span id="survey-field"></span>
-            <progress id="survey-progress" aria-labelledby="survey-stage" max="1" value="0"></progress>
+            <div id="survey-topic" hidden>
+              <button id="survey-select" type="button" aria-expanded="false" aria-controls="survey-options">
+                <span></span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+              </button>
+              <small></small>
+            </div>
+            <div id="survey-options" role="group" hidden></div>
+            <div id="survey-details">
+              <button id="survey-stage" type="button" disabled></button>
+              <span id="survey-result"></span>
+              <a id="survey-module" target="_blank" rel="noopener noreferrer"></a>
+              <a id="survey-crew" target="_blank" rel="noopener noreferrer"></a>
+              <span id="survey-context"></span>
+              <span id="survey-field"></span>
+              <progress id="survey-progress" aria-labelledby="survey-stage" max="1" value="0"></progress>
+            </div>
           </div>
           <div id="cruise-caption" hidden></div>
           <div class="human-console" id="human-console" role="region" aria-label="Research progress and observatory controls" data-i18n-aria="controls_label">
