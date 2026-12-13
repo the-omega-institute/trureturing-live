@@ -1748,7 +1748,8 @@ test('Ship groups related fields in fixed 3D space regardless of input order',as
     assert.ok(distance(changed,0,6)<distance(changed,0,1));
     assert.notDeepEqual(map.get(0).normal,map.get(1).normal);
     for(const i of map.keys()) {
-      for(const j of map.keys()) if(i!==j) assert.ok(distance(map,i,j)>=1.99);
+      for(const j of map.keys()) if(i!==j) assert.ok(distance(map,i,j)>=.89);
+      assert.ok(frames.some(f=>i!==f.cid && distance(map,i,f.cid)<2),'outer arms of a neighbour are within reach');
       assert.equal(map.get(i).scale,1);
       const {normal,basis}=map.get(i);
       assert.ok(basis.slice(3,6).every((v,k)=>Math.abs(v-normal[k])<1e-6));
@@ -1762,7 +1763,7 @@ test('Ship groups related fields in fixed 3D space regardless of input order',as
   } finally {dom.window.close();}
 });
 
-test('Ship flies through stationary stars and pans only on the crossing',async()=>{
+test('Ship travels through stationary stars while the camera follows part of its motion',async()=>{
   const {win,dom,scene}=await boot();
   try {
     win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
@@ -1788,7 +1789,10 @@ test('Ship flies through stationary stars and pans only on the crossing',async()
     };
     const a=sample(100),b=sample(8500);
     assert.notDeepEqual(a.pos,b.pos);
-    assert.deepEqual(a.camera,b.camera);
+    assert.deepEqual(a.camera.slice(0,3),b.camera.slice(0,3));
+    const pan=b.camera[3]-a.camera[3];
+    assert.ok(pan>0 && pan<b.pos[0]-a.pos[0]);
+    assert.ok(a.camera[2]<3);
     nav.to=1;nav.since=8500;
     const middle=sample(10900),end=sample(13300);
     for (const frame of [b,middle,end]) assert.deepEqual(frame.stars,a.stars);
@@ -1817,9 +1821,9 @@ test('Ship camera looks down on the target plane throughout manual orbit',async(
       for(const slope of [-.75,.75]) for(const yaw of [0,1.6,-2.7]) for(const pitch of [-.65,0,.65]){
         Object.assign(scene.shipView,{yaw,pitch});
         const normal=[slope,.8,0].map(v=>v/Math.hypot(slope,.8));
-        const pos=normal.map(v=>v*1.5);
-        const stops=[[0,0,-1],[0,0,1]];
-        win.followVesselCamera(gl,{pos,bounds:[pos,...stops],normal,transit:0},cssW,cssW);
+        const pos=normal.map(v=>v*.35);
+        const stops=[[0,0,-.6],[0,0,.6]];
+        win.followVesselCamera(gl,{pos,normal},cssW,cssW);
         const ship=gl.project(...pos);
         for(const p of stops.map(s=>gl.project(...s))){
           assert.ok(p.x>0 && p.x<cssW && p.y>ship.y && p.y<cssH);

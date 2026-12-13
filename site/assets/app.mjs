@@ -3983,15 +3983,14 @@ function vesselStation(target, mesh, scale, progress) {
       const pair = target.part && routeFrame(lean4human.survey,target);
       const plane = holoCam.shipLayout?.get(target.cid);
       const normal = plane?.normal || [0,1,0];
-      const height = pair ? Math.max(1,pair.span*.56) : 0;
+      const height = pair ? Math.max(mesh.stern*scale*2.4,pair.span*.17) : 0;
       const [a,m,b] = lane.map(p=>gl.applyGather(p,target.cid).map((v,i)=>v+normal[i]*height));
       const t = clamp01(progress);
       const pos = a.map((v,i)=>(1-t)**2*v+2*t*(1-t)*m[i]+t*t*b[i]);
       const direction = unit3(a.map((v,i)=>(1-t)*(m[i]-v)+t*(b[i]-m[i])));
-      const bounds = [a,m,b];
-      if (pair) bounds.push(pair.a,pair.b);
-      if (plane) bounds.push(plane.pivot.map((v,i)=>v+plane.offset[i]));
-      return {star,pos,direction,normal,bounds};
+      // Keep some drift across the lens while flying alongside the hull.
+      const anchor = pos.map((v,i)=>v*.56+(a[i]+b[i])*.22);
+      return {star,pos,direction,normal,anchor};
     }
   }
   const sc = skyCluster(target.cid);
@@ -4077,7 +4076,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX) {
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
     pos, dir, scale, roll, lamp, alpha: tracking ? 1 : lean4human.alpha * clear,
-    bounds:a.bounds, destination:holding ? null : b.bounds,
+    anchor:a.anchor && b.anchor && a.anchor.map((v,i)=>v+(b.anchor[i]-v)*e),
     normal:a.normal && b.normal && unit3(a.normal.map((v,i)=>v+(b.normal[i]-v)*e)),
     departure: tracking && !holding ? a.pos : null,
     dock: gl.aimPoint(pos, dir, roll, scale, mesh.dock),
@@ -5646,8 +5645,11 @@ function shipCloudLayout(frames, links) {
       const delta = a.map((v,k)=>v-b[k]);
       const d = Math.hypot(...delta) || 1;
       const affinity = strongest ? Math.sqrt(weight/strongest) : 0;
-      const target = diameter * (2.6-1.5*affinity);
-      const step = d < diameter ? (diameter-d)/2 : (target-d)*.12*(1-pass/64);
+      // Radii cover 85% of the stars. Let outer arms interleave and keep
+      // only the dense cores apart, even for strongly linked neighbours.
+      const core = diameter*.45;
+      const target = diameter*(1.18-.65*affinity);
+      const step = d < core ? (core-d)/2 : (target-d)*.12*(1-pass/64);
       for (let k=0;k<3;k++) {
         const shift = delta[k]*step/d;
         a[k]+=shift;
@@ -9557,12 +9559,8 @@ function drawSurveySweep(ctx, gl, survey, pose, time, small, ice, light) {
       ctx.fillRect(p.x-.55,p.y-size,1.1,2*size);
     }
   }
-  // A close pass can put either end of the scanner behind the lens.
-  const inFrame = p=>p && p.x>0 && p.x<gl.cssW && p.y>0 && p.y<gl.cssH;
-  if (!inFrame(gl.project(...origin)) || !inFrame(gl.project(...other))) {
-    ctx.restore();
-    return count;
-  }
+  // A close pass can leave the endpoints off screen. Let the canvas clip
+  // the visible portion of the world-space wave at the viewport edges.
   // A widening sector on the flight plane. Its crest and the atlas share a world-space radius.
   const project=(angle,r)=>{
     const x=Math.cos(angle)*r, z=Math.sin(angle)*r;
@@ -9758,35 +9756,17 @@ function drawSurveyWake(ctx,gl,pose,ice) {
   ctx.restore();
 }
 
-// Fit the entire lane and both scan endpoints once per bearing. The ship
-// moves inside this frame, and only the crossing moves the camera.
+// Stay close to the local lane. A distant stop must not pull the lens back.
 function followVesselCamera(gl, pose, width, w) {
   const normal = pose.normal || [0,1,0];
   const right = unit3(cross3(normal,[Math.sin(shipView.yaw),0,Math.cos(shipView.yaw)]));
   const flat = cross3(right,normal);
-  const elevation = Math.max(.08,Math.min(.48,.28+shipView.pitch));
+  const elevation = .075 + shipView.pitch*.085;
   const back = flat.map((v,i)=>v*Math.cos(elevation)+normal[i]*Math.sin(elevation));
   const up = cross3(back,right);
-  const halfY = Math.tan(gl.fovY/2), halfX = halfY*width/gl.cssH;
-  const fit = points=>{
-    const axes = [right,up,back];
-    const mid = axes.map(axis=>{
-      const values = points.map(p=>dot3(axis,p));
-      return (Math.min(...values)+Math.max(...values))/2;
-    });
-    const center = right.map((v,i)=>v*mid[0]+up[i]*mid[1]+back[i]*mid[2]);
-    let distance = width < 680 ? 2.6 : 3.6;
-    for (const p of points) {
-      distance = Math.max(distance,dot3(back,p)-mid[2]+Math.max(
-        Math.abs(dot3(right,p)-mid[0])/(halfX*.72),Math.abs(dot3(up,p)-mid[1])/(halfY*.42)));
-    }
-    return [...center,distance];
-  };
-  const from = fit(pose.bounds || [pose.pos]);
-  const to = pose.destination ? fit(pose.destination) : from;
-  const frame = from.map((v,i)=>v+(to[i]-v)*pose.transit);
-  const distance = frame.pop()*shipView.zoom;
-  const look = frame.map((v,i)=>v-up[i]*distance*halfY*.09);
+  const distance = (width < 680 ? 1.75 : 2.45)*shipView.zoom;
+  const drop = distance*Math.tan(gl.fovY/2)*.24;
+  const look = (pose.anchor || pose.pos).map((v,i)=>v-up[i]*drop);
   gl.setCamera(Math.atan2(back[0],back[2]), Math.asin(back[1]),distance,...look,1-width/w,normal);
 }
 
