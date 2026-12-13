@@ -12,6 +12,41 @@ use live_harness::{
 };
 use regex::Regex;
 use serde_json::{Value, json};
+
+fn public_presence(row: &Value) -> Option<Value> {
+    let count = |key: &str| u32::try_from(row[key].as_u64()?).ok();
+    let (online, working, waiting) = (count("online")?, count("working")?, count("waiting")?);
+    let at = chrono::DateTime::parse_from_rfc3339(row["observedAt"].as_str()?).ok()?;
+    (working.checked_add(waiting)? == online).then(|| {
+        json!({"online":online,"working":working,"waiting":waiting,"observed_at":at.to_rfc3339()})
+    })
+}
+
+fn research_presence() -> Option<Value> {
+    let data = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?
+        .get("https://lean4human.org/api/v1/research/presence")
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .ok()?;
+    public_presence(&data)
+}
+
+#[test]
+fn presence_filters_and_checks_counts() {
+    let mut row = json!({"online":0,"working":0,"waiting":0,"observedAt":"2026-12-01T00:00:00Z","families":[]});
+    let empty = public_presence(&row).unwrap();
+    assert_eq!(empty["online"], 0);
+    assert!(empty.get("families").is_none());
+    row["working"] = json!(1);
+    assert!(public_presence(&row).is_none());
+}
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -380,7 +415,8 @@ pub fn run(root: &Path, minutes: f64, once: bool, output: Option<&Path>) -> Resu
     loop {
         let tick = Instant::now();
         let result = (|| -> Result<()> {
-            let (snapshot, checkpoint) = observer.observe(&api, &state, &view)?;
+            let (mut snapshot, checkpoint) = observer.observe(&api, &state, &view)?;
+            snapshot["lean4human_presence"] = research_presence().unwrap_or(Value::Null);
             if let Some(path) = output {
                 store::atomic_json(path, &snapshot)?;
             } else {
