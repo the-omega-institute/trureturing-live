@@ -1792,14 +1792,13 @@ test('Ship travels through stationary stars while the camera follows part of its
     assert.deepEqual(a.camera.slice(0,3),b.camera.slice(0,3));
     const pan=b.camera[3]-a.camera[3];
     assert.ok(pan>0 && pan<b.pos[0]-a.pos[0]);
-    assert.ok(a.camera[2]<3);
+    assert.ok(a.camera[2]>0 && a.camera[8]>1);
     nav.to=1;nav.since=8500;
     const middle=sample(10900),end=sample(13300);
     for (const frame of [b,middle,end]) assert.deepEqual(frame.stars,a.stars);
     assert.notDeepEqual(end.camera,b.camera);
-    assert.notDeepEqual(end.camera[7],b.camera[7]);
-    const midNormal=b.camera[7].map((v,i)=>v+end.camera[7][i]);
-    assert.ok(middle.camera[7].every((v,i)=>Math.abs(v-midNormal[i]/Math.hypot(...midNormal))<1e-6));
+    assert.deepEqual(middle.camera.slice(0,3),b.camera.slice(0,3));
+    assert.deepEqual(end.camera.slice(0,3),b.camera.slice(0,3));
     b.pos.forEach((v,i)=>assert.ok(Math.abs(middle.pos[i]-(v+end.pos[i])/2)<1e-6));
     Object.assign(shipView,{yaw:.25,pitch:.15,zoom:1.2});
     const rotated=sample(13300);
@@ -1808,54 +1807,80 @@ test('Ship travels through stationary stars while the camera follows part of its
   } finally {dom.window.close();}
 });
 
-test('Ship camera looks down on the target plane throughout manual orbit',async()=>{
+test('Ship scans only nearby stars under the lamp and bounds the whole beam on narrow screens',async()=>{
   const {win,dom,scene}=await boot();
   try {
-    win.eval(await readFile(new URL('../site/assets/gl-engine.js',import.meta.url),'utf8'));
-    const gl=Object.create(win.TrureGL.prototype);
-    for(const name of ['viewMat','projMat','viewProj']) gl[name]=new Float32Array(16);
-    gl.camPos=new Float32Array(3);
-    for(const [cssW,cssH] of [[390,422],[1440,900]]) {
-      Object.assign(gl,{cssW,cssH});
-      gl.setCamera(0,0,4,0,0,0);
-      for(const slope of [-.75,.75]) for(const yaw of [0,1.6,-2.7]) for(const pitch of [-.65,0,.65]){
-        Object.assign(scene.shipView,{yaw,pitch});
-        const normal=[slope,.8,0].map(v=>v/Math.hypot(slope,.8));
-        const pos=normal.map(v=>v*.35);
-        const stops=[[0,0,-.6],[0,0,.6]];
-        win.followVesselCamera(gl,{pos,normal},cssW,cssW);
-        const ship=gl.project(...pos);
-        for(const p of stops.map(s=>gl.project(...s))){
-          assert.ok(p.x>0 && p.x<cssW && p.y>ship.y && p.y<cssH);
-        }
-      }
+    const pose={holding:true,beam:1,stern:1,scale:.1,lamp:[0,0,0],target:{cid:3}};
+    const gl={cssH:600,project:()=>({x:180,y:200,z:2,s:100})};
+    Object.assign(scene.truthNebula,{baseCount:6,stars:[3,3,3,3,3,4].map(cid=>[0,0,0,cid]),
+      projX:[165,195,180,180,180,180],projY:[240,245,160,420,250,250],projZ:[2,2.1,2,2,8,2],edges:[[0,1],[0,2]]});
+    const tips=[];
+    const ctx={save(){},restore(){},beginPath(){},moveTo(){},closePath(){},stroke(){},fill(){},arc(){},fillRect(){},
+      quadraticCurveTo(){},lineTo(){},createLinearGradient:(x,y,u,v)=>{
+        tips.push([u,v]);return {addColorStop(){}};
+      }};
+    for (const width of [360,1200]) for(const t of [.3,1,3,5]){
+      assert.equal(win.drawSurveySweep(ctx,gl,pose,t,width,'#abcdef',false),2);
+      const [x,y]=tips.at(-1);
+      assert.ok(y>200 && Math.hypot(x-180,y-200)<=Math.min(width,gl.cssH)*.25);
+      assert.ok((x===165 && y===240) || (x===195 && y===245));
     }
+    for (const offset of [0,4]) {
+      assert.deepEqual(new Set(tips.slice(offset,offset+4).map(([x])=>x)),new Set([165,195]));
+    }
+    assert.equal(win.drawSurveySweep(ctx,gl,{...pose,holding:false},0,360,'#abcdef',false),0);
+    assert.equal(tips.length,8);
   } finally {dom.window.close();}
 });
 
-test('Ship scans the actual route in world space independently of the hull position',async()=>{
-  const {win,dom,scene}=await boot();
+test('Ship lights only short published links reachable from the beam and falls back to isolated stars',async()=>{
+  const {win,dom}=await boot();
   try {
-    win.eval(await readFile(new URL('../site/assets/three-curves.js',import.meta.url),'utf8'));
-    win.eval(await readFile(new URL('../site/assets/frontier.js',import.meta.url),'utf8'));
-    const survey={route:[{index:0,part:1},{index:1,part:2}]};
-    const gl=scene.holoCam.gl={cssW:800,cssH:500,applyGather:p=>p,
-      frontierStars:[[0,0,0,1],[1,0,0,1]],mapSkyPoint:(x,y,z)=>[x,y,z],
-      project:(x,y)=>({x:400+x*100,y:200-y*100,s:100})};
-    scene.holoCam.galaxyFootprints=new Map();
-    Object.assign(scene.truthNebula,{stars:[[200,0,0,1],[900,0,0,1]],edges:[[0,1]]});
-    let beam;
-    const ctx={save(){},restore(){},beginPath(){},moveTo(){},closePath(){},stroke(){},fill(){},arc(){},fillRect(){},
-      lineTo(){},createLinearGradient:(x,y,u,v)=>{beam={x,y,u,v};return {addColorStop(){}};}};
-    const scan=(x,part)=>win.drawSurveySweep(ctx,gl,survey,{
-      target:survey.route[part-1],hold:.48,holding:true,beam:1,transit:0,lamp:[x,.5,0]
-    },0,false,'#abcdef',false);
-    assert.equal(scan(-1,1),1);
-    assert.deepEqual(beam,{x:300,y:150,u:447,v:200});
-    assert.equal(scan(1,1),1);
-    assert.deepEqual(beam,{x:500,y:150,u:447,v:200});
-    assert.equal(scan(1,2),2);
-    assert.equal(survey.scan.edges.length,1);
+    const near=new Map(Array.from({length:14},(_,id)=>[id,{id,x:id*5,y:0,heat:id===0?1:.4,fade:1,links:[]}]));
+    const edges=Array.from({length:10},(_,i)=>[i+1,i+2]);
+    edges.push([12,13],[0,11],[0,14],[2,1]);
+    const target=win.surveyTarget(near,edges,9);
+    assert.equal(target.id,2);
+    assert.equal(near.get(0).links.length,0);
+    const lines=[];
+    let start;
+    const ctx={beginPath(){},stroke(){},arc(){},fill(){},moveTo(x){start=x/5;},lineTo(x){lines.push([start,x/5]);}};
+    win.drawSurveyLinks(ctx,target,1);
+    assert.equal(lines.length,8);
+    const reached=new Set([target.id]);
+    for (const [u,v] of lines) {
+      assert.ok(reached.has(u) && !reached.has(v));
+      assert.equal(Math.abs(v-u),1);
+      assert.ok(v<=11);
+      reached.add(v);
+    }
+    const lone=near.get(0);
+    assert.equal(win.surveyTarget(new Map([[0,lone]]),edges,9),lone);
+  } finally {dom.window.close();}
+});
+
+test('Ship starts with expanded panels and keeps the overview preference separate',async()=>{
+  const {win,doc,dom}=await boot();
+  try {
+    const zen=doc.querySelector('#hud-zen-toggle');
+    const folded=()=>doc.querySelector('#research-room').classList.contains('is-hud-zen');
+    win.applyLayer('ship');
+    assert.equal(folded(),false);
+    assert.equal(zen.getAttribute('aria-pressed'),'false');
+    zen.click();
+    assert.ok(folded());
+    assert.equal(zen.getAttribute('aria-pressed'),'true');
+    win.applyLayer('galaxy');
+    assert.equal(folded(),false);
+    zen.click();
+    win.applyLayer('ship');
+    assert.ok(folded());
+    zen.click();
+    assert.equal(folded(),false);
+    win.applyLayer('station');
+    assert.ok(folded());
+    win.applyLayer('ship');
+    assert.equal(folded(),false);
   } finally {dom.window.close();}
 });
 
@@ -1905,6 +1930,27 @@ test('Ship switches routes inside the readout without a native popup',async()=>{
   } finally {dom.window.close();}
 });
 
+test('Ship opens visible stars from multiple fields in one detail layer and keeps their original indices',async()=>{
+  const {win,dom,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    scene.holoCam.stationAlpha=0;
+    const ids=[1,2,3,1];
+    Object.assign(scene.truthNebula,{baseCount:ids.length,clusters:[1,2,3].map(id=>({id})),
+      stars:ids.map(id=>[0,0,0,id,0,6]),projX:[80,280,300,950],projY:[160,240,120,120],projZ:[2,3,.2,4]});
+    scene.galaxyDetail.data={stars:ids.map(id=>['','field '+id])};
+    const ctx={save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},arc(){},fillText(){},strokeText(){},
+      measureText:s=>({width:s.length*6})};
+    win.drawGalaxyNodeLayer(ctx,null,()=>[],[[120,200,255]],false,800,600,0,100);
+    assert.deepEqual(Array.from(scene.galaxyDetail.picks,p=>[p.idx,p.cid]),[[0,1],[1,2]]);
+    assert.equal(scene.galaxyDetail.labelRects.length,0);
+    scene.galaxyDetail.hoverKey='s1';
+    win.drawGalaxyNodeLayer(ctx,null,()=>[],[[120,200,255]],false,800,600,0,100);
+    assert.deepEqual(Array.from(scene.galaxyDetail.labelRects,r=>r.node.idx),[1]);
+    assert.ok(win.followingShip());
+  } finally {dom.window.close();}
+});
+
 test('Ship publishes current-camera hits, enters the real cluster and returns to the same stop', async () => {
   const {dom,win,doc,scene} = await boot({reduced:true});
   try {
@@ -1929,10 +1975,8 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
       skyClusters:[{cl:cluster,x:70,y:60,z:0}]
     };
     lean4human.survey.route = [{part:1,index:0},{part:2,index:1}];
-    const pair = win.routeFrame(lean4human.survey,lean4human.survey.route[0]);
-    assert.deepEqual([...pair.a],[10,20,30]);
-    assert.deepEqual([...pair.b],[40,50,60]);
-    assert.deepEqual([...pair.mid],[25,35,45]);
+    assert.deepEqual([...win.frontierWorld(0)],[10,20,30]);
+    assert.deepEqual([...win.frontierWorld(1)],[40,50,60]);
     lean4human.screen={ship:{x:50,y:60,r:34}};
     holoCam.projectedGalaxies.set(3,{cl:cluster,x:250,y:200,lx:245,ly:205});
     holoCam.dagVisible=true;
@@ -1950,6 +1994,17 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
     const nav = lean4human.survey.nav;
     nav.since = 100;
     tap(250,200);
+    assert.ok(win.followingShip(),'empty sky must not activate the old galaxy hit area');
+    galaxyDetail.picks=[{kind:'star',idx:0,cid:3,x:255,y:210}];
+    tap(255,210);
+    assert.equal(galaxyDetail.selectedNode.idx,0);
+    assert.ok(win.followingShip());
+    assert.equal(doc.querySelector('#galaxy-node-card').hidden,false);
+    tap(350,250);
+    assert.equal(doc.querySelector('#galaxy-node-card').hidden,true);
+    holoCam.vesselPose={target:{cid:3}};
+    doc.querySelector('#survey-stage').disabled=false;
+    doc.querySelector('#survey-stage').click();
     assert.equal(truthGrowth.manualFocus.cid,3);
     assert.equal(win.followingShip(),false);
     assert.match(doc.querySelector('#galaxy-back-btn').textContent,/飞船/);

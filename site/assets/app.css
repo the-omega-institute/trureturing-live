@@ -658,6 +658,13 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 #research-room[data-layer="ship"] .galaxy-node-card { z-index: 49; }
 #research-room[data-layer="ship"] #galaxy-node-card { z-index: 50; }
 @media (max-width: 700px) {
+  #research-room[data-layer="ship"].is-hud-zen:not(.is-galaxy-main) #galaxy-node-card {
+    max-height: 29%;
+    overscroll-behavior: contain;
+  }
+  #research-room[data-layer="ship"].is-hud-zen #galaxy-node-card .gnc-close {
+    position: sticky; float: right; margin-right: -24px;
+  }
   #research-room[data-layer="ship"] .vessel-card {
     width: min(332px, calc(100% - 24px));
     max-height: calc(100% - 150px);
@@ -3947,6 +3954,34 @@ nyx-assistant button[slot="prompt"]:focus-visible {
 #survey-progress::-webkit-progress-bar { background: var(--border); }
 #survey-progress::-webkit-progress-value { background: var(--accent); }
 #survey-progress::-moz-progress-bar { background: var(--accent); }
+/* Keep flight controls available while the dashboard is folded away. */
+#institute:has(#research-room[data-layer="ship"]) #hud-zen-toggle { display: inline-flex; }
+#institute:has(#research-room[data-layer="ship"].is-hud-zen) :is(#institute-metrics,#agent-monitor,#connection),
+#research-room[data-layer="ship"].is-hud-zen ~ .fui-bottom-shell,
+#research-room[data-layer="ship"].is-hud-zen :is(#scifi-log-wall,#department-panel,nyx-assistant,#survey-route),
+#research-room[data-layer="ship"].is-hud-zen #survey :is(#survey-topic small,#survey-stage:enabled,#survey-result,#survey-context,#survey-field,#survey-crew) {
+  display: none;
+}
+#research-room[data-layer="ship"].is-hud-zen .scene-controls { inset: 72px 24px 24px; }
+.is-hud-zen #survey {
+  clip-path: none; border: 0; width: min(470px, 100%); background: transparent;
+  padding: 0; text-shadow: 1px 2px 5px var(--bg);
+}
+.is-hud-zen #survey-select { color: var(--accent); }
+.is-hud-zen #survey-module { font: 500 16px/1.6 var(--font-sans, sans-serif); }
+.is-hud-zen #survey-progress { opacity: .72; height: 2px; }
+.is-hud-zen #survey:has(#survey-options:not([hidden])) {
+  height: min(218px,100%); background: var(--surface-elevated); padding: 6px 12px;
+}
+@media (max-width:980px), (orientation:portrait) {
+  #research-room[data-layer="ship"].is-hud-zen { display: block; padding: 0; }
+  #research-room[data-layer="ship"].is-hud-zen #hive-board {
+    height: calc(100dvh - var(--scene-chrome-height, 48px)); margin: 0;
+  }
+  #institute:has(#research-room[data-layer="ship"].is-hud-zen) .fui-top-left { display: none; }
+  #research-room[data-layer="ship"].is-hud-zen .scene-controls { inset: 12px 15px max(16px,env(safe-area-inset-bottom)); }
+  .is-hud-zen #survey-module { font-size: 14px; }
+}
 @media (max-width: 700px) {
   #survey { padding: 4px 8px; width: 100%; font-size: 11px; }
   #survey-module { font-size: 12px; }
