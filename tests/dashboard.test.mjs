@@ -1884,6 +1884,23 @@ test('Ship starts with expanded panels and keeps the overview preference separat
   } finally {dom.window.close();}
 });
 
+test('Ship docks phone star details above the flight path in both panel modes',async()=>{
+  const {win,doc,dom,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    scene.holoCam.gl={cssW:390};
+    const card=doc.querySelector('#galaxy-node-card');
+    card.hidden=false;
+    const bounds={left:16,top:116,right:376,bottom:352};
+    for(const zen of [false,true]){
+      if(zen)doc.querySelector('#hud-zen-toggle').click();
+      const spot=win.placeGalaxyNodeCard({x:60,y:210},bounds,[]);
+      assert.equal(spot.ly,10);
+      assert.equal(spot.lx,(390-spot.w)/2);
+    }
+  } finally {dom.window.close();}
+});
+
 test('flight follows a dense local chord, ignoring isolated points and unrelated fields',async()=>{
   const {win,dom}=await boot();
   try {

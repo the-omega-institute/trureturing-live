@@ -6291,7 +6291,7 @@ function placeGalaxyNodeCard(anchor, bounds, obstacles) {
   const height = Math.max(150, card.offsetHeight || 190);
   // A phone has no side margin for a card. Dock above the flight path
   // so it stays readable while the selected star moves past the viewer.
-  const dock = followingShip() && state.zen.ship && holoCam.gl?.cssW <= 700;
+  const dock = followingShip() && holoCam.gl?.cssW <= 700;
   const spot = dock
     ? {left: (holoCam.gl.cssW - width)/2, top: 10}
     : placePopupNear(anchor, { w: width, h: height }, bounds, obstacles);

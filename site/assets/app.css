@@ -658,11 +658,14 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 #research-room[data-layer="ship"] .galaxy-node-card { z-index: 49; }
 #research-room[data-layer="ship"] #galaxy-node-card { z-index: 50; }
 @media (max-width: 700px) {
-  #research-room[data-layer="ship"].is-hud-zen:not(.is-galaxy-main) #galaxy-node-card {
+  #research-room[data-layer="ship"]:not(.is-galaxy-main):has(#galaxy-node-card:not([hidden])) :is(nyx-assistant,#vessel-cta) {
+    visibility: hidden;
+  }
+  #research-room[data-layer="ship"]:not(.is-galaxy-main) #galaxy-node-card {
     max-height: 29%;
     overscroll-behavior: contain;
   }
-  #research-room[data-layer="ship"].is-hud-zen #galaxy-node-card .gnc-close {
+  #research-room[data-layer="ship"]:not(.is-galaxy-main) #galaxy-node-card .gnc-close {
     position: sticky; float: right; margin-right: -24px;
   }
   #research-room[data-layer="ship"] .vessel-card {
