@@ -936,6 +936,7 @@
   uniform float uTheme;
   uniform float uGrowthDetail[9];
   uniform float uDensityDiameter;
+  uniform float uSurveyDepth;
   out vec3 vCol;
   out float vAlpha;
   out float vKind;
@@ -948,13 +949,18 @@
     vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
     vec4 clip = uViewProj * vec4(wp, 1.0);
     gl_Position = clip;
+    float perspective = uSurveyDepth > 0. ? clamp(pow(uSurveyDepth/max(.35,clip.w),1.45),.36,1.95) : 1.;
     // Topological layer reveal during time scrubbing.
     float genMask = aGen < 0.0 ? 1.0 : smoothstep(aGen - 0.04, aGen + 0.06, uGenesisCut);
     if (uDensityDiameter > 0.) {
       float nearField = 1. - smoothstep(3., 9., clip.w);
-      gl_PointSize = uDensityDiameter * (clamp(23. / max(1.,clip.w), .64, 1.52) + 2.3*nearField);
+      gl_PointSize = uDensityDiameter * (clamp(23. / max(1.,clip.w), .64, 1.52) + 2.3*nearField) * sqrt(perspective);
       float weight = mix(.48, 1., aAlpha) * (gi == 8 ? .25 : 1.);
       vAlpha = weight * (1.+1.8*nearField) * genMask * uGatherAlpha[gi] * (1. - .72*uGrowthDetail[gi]);
+      if (uSurveyDepth > 0.) {
+        gl_PointSize *= .56;
+        vAlpha *= .63;
+      }
       vCol = vec3(.5+.49*cos(float(gi)*2.4 + aGen*1.8), smoothstep(.4,.98,aGen), 0.);
       vKind = 4.;
       vHub = vSeed = 0.;
@@ -977,11 +983,12 @@
     float depthScale = isAtlasDisc > 0.5
       ? clamp(24.5 / max(12.5, clip.w), 0.78, 1.34)
       : clamp(28.0 / max(9.0, clip.w), 0.76, 2.05);
-    float pSize = baseSize * boostSz * uDpr * depthScale * (1.+1.4*(1.-smoothstep(.5,5.,clip.w)));
+    float closeBoost = uSurveyDepth > 0. ? .48 : 1.4;
+    float pSize = baseSize * boostSz * uDpr * depthScale * (1.+closeBoost*(1.-smoothstep(.5,5.,clip.w)));
     float scaled = pSize * (isCloud > 0.5 ? pow(g.w, 0.55) : pow(g.w, 0.20)) * (1.0 + genBloom * 0.65) * step(0.005, genMask);
-    gl_PointSize = min(scaled, (isCloud > 0.5 ? 140.0 : 28.0) * uDpr);
+    gl_PointSize = min(scaled * perspective, (isCloud > 0.5 ? 140.0 : 28.0) * uDpr);
     vCol = mix(aCol, vec3(1.0, 0.98, 0.90), genBloom * 0.55);
-    vAlpha = aAlpha * boostAl * uAlphaMul * uGatherAlpha[gi] * genMask * (1.0 + genBloom * 0.45);
+    vAlpha = aAlpha * boostAl * uAlphaMul * uGatherAlpha[gi] * genMask * (1.0 + genBloom * 0.45) * min(1.12,sqrt(perspective));
     // 0 = open proposition, 1 = cluster halo, 2 = conjecture, 3 = DAG or settled proposition.
     vKind = isAtlasDisc > 0.5 ? 3.0 : (isCloud > 0.5 ? 1.0 : (isLantern > 0.5 ? 2.0 : 0.0));
     vSeed = fract(sin(dot(aPos.xy + aPos.z * 0.37, vec2(12.9898, 78.233))) * 43758.5453) * 6.28318;
@@ -991,6 +998,17 @@
     float detail = uGrowthDetail[gi];
     vAlpha *= mix(1.0, isCloud > 0.5 ? 0.055 : (isLantern > 0.5 ? 0.38 : 0.80), detail);
     gl_PointSize *= mix(1.0, isCloud > 0.5 ? 0.85 : 0.79, detail);
+    if (uSurveyDepth > 0.) {
+      // Keep nearby stars distinct as the camera passes through their cloud.
+      float local = 1. - smoothstep(.02, .40, abs(clip.w/uSurveyDepth - 1.));
+      if (isCloud > .5) {
+        vAlpha *= .15;
+      } else if (vAlpha > 0.) {
+        gl_PointSize = clamp(gl_PointSize * (.29 + .055*local), 1.9*uDpr, 10.*uDpr);
+        vAlpha = clamp(vAlpha * (.62 + .86*local), .22, .98);
+        vCol = mix(vCol, vec3(.80, .90, 1.), .30);
+      }
+    }
   }`;
 
   const STAR_FS = `#version 300 es
@@ -1909,7 +1927,7 @@
     }
 
     // ndcShiftX shifts optical center cleanly leftward when right-side HUD console is open!
-    setCamera(yaw, pitch, dist, targetX, targetY, targetZ, ndcShiftX = 0, up = [0,1,0]) {
+    setCamera(yaw, pitch, dist, targetX, targetY, targetZ, ndcShiftX = 0, up = [0,1,0], fovY = null) {
       yaw = Number.isFinite(yaw) ? yaw : 0;
       pitch = Number.isFinite(pitch) ? Math.max(-1.15, Math.min(1.25, pitch)) : 0.23;
       dist = (Number.isFinite(dist) && dist > 1.0) ? dist : 23.0;
@@ -1925,7 +1943,7 @@
       const fovDeg = aspect < 1.05
         ? Math.min(64.0, Math.max(44.0, 48.0 / Math.max(0.68, aspect)))
         : (aspect < 1.25 ? 43.0 : 38.0);
-      this.fovY = fovDeg * (Math.PI / 180);
+      this.fovY = fovY ?? fovDeg * (Math.PI / 180);
       M4.perspective(this.projMat, this.fovY, aspect, 0.35, 160.0, ndcShiftX);
 
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -2450,6 +2468,7 @@
         gl.useProgram(sp.p);
         gl.uniformMatrix4fv(sp.u.uViewProj, false, this.viewProj);
         gl.uniform1f(sp.u.uDensityDiameter, densityDiameter);
+        gl.uniform1f(sp.u.uSurveyDepth, vessel?.surveyDepth || 0);
         gl.uniform1f(sp.u.uDpr, this.dpr);
         gl.uniform1f(sp.u.uAlphaMul, Math.min(1.12, ringVis));
         gl.uniform1f(sp.u.uTime, tAnim);
@@ -2921,7 +2940,7 @@
           }
 
           // Clean, gossamer intra-galaxy DAG constellation skeleton (alpha-blended so arms stay razor-sharp!)
-          if (this.geo.dagEdgeCount > 0) {
+          if (this.geo.dagEdgeCount > 0 && !vessel?.surveyDepth) {
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
