@@ -1212,6 +1212,10 @@ function previewDepartment(id) {
 function updateHoverHint(id) {
   const hint = $('#hive-hover-hint');
   if (!hint) return;
+  if (state.layer === 'station') {
+    hint.textContent = '';
+    return;
+  }
   const d = department(id);
   if (!d) {
     hint.textContent = L('点击任意部门六边形，放大进入该部门内部工作图', 'Click any department deck to zoom into its internal workflow');
@@ -1261,7 +1265,7 @@ function renderHive() {
       const cell = createCell(d, i);
       state.cells.set(d.id, cell);
       container.append(cell.button);
-      showStationLabel(cell, 4000);
+      if (state.layer !== 'station') showStationLabel(cell, 4000);
     }
     const cell = state.cells.get(d.id);
     const missions = departmentMissions(d);
@@ -3420,7 +3424,9 @@ async function refreshLive() {
     }
     renderLive();
     if (arrivals.length) {
-      for (const id of new Set(arrivals.map(a => a.department))) showStationLabel(state.cells.get(id), 5000);
+      if (state.layer !== 'station') {
+        for (const id of new Set(arrivals.map(a => a.department))) showStationLabel(state.cells.get(id), 5000);
+      }
       const dLabel = langDeptLabel(department(arrivals[0].department) || arrivals[0].department, L('研究院', 'Institute'));
       $('#live-announcement').textContent = isEn() ? `New update in ${dLabel}.` : `${dLabel}有新的进展。`;
     }
@@ -4700,7 +4706,7 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
     ctx.stroke();
     ctx.setLineDash([]);
     const at = gl.project(craft.pos[0], craft.pos[1], craft.pos[2]);
-    if (at && at.x < maxSafeX - 40 && !followingShip()) {
+    if (at && at.x < maxSafeX - 40 && !followingShip() && state.layer !== 'station') {
       const day = (craft.crew.first_at || '').slice(0, 10);
       plate(ctx, [
         L(`▲ @${craft.crew.login} 登舰 · 第 ${craft.crew.order} 位`, `▲ @${craft.crew.login} boarding · #${craft.crew.order}`),
@@ -4777,19 +4783,6 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.lineTo(pad.x - 8 * Math.cos(ang + 0.42), pad.y - 8 * Math.sin(ang + 0.42));
       ctx.closePath();
       ctx.fill();
-      ctx.font = '500 9px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 2.6;
-      ctx.globalAlpha = S;
-      ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
-      const rail = L('内核检验通过 → 发射', 'KERNEL PASS → LAUNCH');
-      const mx = gate.x + (pad.x - gate.x) * 0.2 + 12, my = gate.y + (pad.y - gate.y) * 0.2;
-      if (w <= 700) ctx.globalAlpha = 0;
-      ctx.strokeText(rail, mx, my);
-      ctx.fillStyle = rgba(gold, 0.85);
-      ctx.fillText(rail, mx, my);
       ctx.globalAlpha = 1;
     }
     if (top && foot && top.x < maxSafeX - 40) {
@@ -4808,17 +4801,10 @@ function drawFrontierVessel(ctx, w, h, t, isLight, isBlueprint, pose, craft, max
       ctx.strokeStyle = isLight ? 'rgba(250, 247, 240, 0.9)' : 'rgba(4, 8, 14, 0.85)';
       ctx.lineWidth = 2.8;
       ctx.font = '700 10px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-      const cap = w <= 700 ? L('发射塔', 'LAUNCH') : L('LEAN4HUMAN 发射塔', 'LEAN4HUMAN LAUNCH TOWER');
+      const cap = L('发射塔', 'LAUNCH');
       ctx.strokeText(cap, cx, cy);
       ctx.fillStyle = rgba(gold, 0.95);
       ctx.fillText(cap, cx, cy);
-      ctx.font = '500 8.5px "Geist Mono", -apple-system, "PingFang SC", sans-serif';
-      ctx.lineWidth = 2.6;
-      const next = L(`第 ${lean4human.crew.length + 1} 号泊位 · 待发`, `BERTH #${lean4human.crew.length + 1} · STANDING BY`);
-      if (w <= 700) ctx.globalAlpha = 0;
-      ctx.strokeText(next, cx, cy + 12);
-      ctx.fillStyle = rgba(cyan, 0.9);
-      ctx.fillText(next, cx, cy + 12);
       ctx.globalAlpha = 1;
       screen.tower = { x: (top.x + foot.x) / 2, y: (top.y + foot.y) / 2, r: Math.max(22, Math.abs(foot.y - top.y) * 0.55) };
     }
@@ -5724,59 +5710,8 @@ function shipCloudLayout(frames, links) {
   }));
 }
 
-// Only the Cosmos overview packs fields into the current viewport.
-function cloudLayout(frames, aspect, fovY, time) {
-  const targets = new Map();
-  if (!frames.length) return targets;
-  const preset = LAYER_PRESETS.galaxy;
-  const pitch = preset.pitch;
-  const {right,up} = galaxyViewBasis(0,pitch);
-  const back = [0,Math.sin(pitch),Math.cos(pitch)];
-  const center = [0,preset.lookY,preset.lookZ];
-  const halfY = preset.dist * Math.tan(fovY/2);
-  const halfX = halfY * Math.max(.65,Math.min(1.85,aspect));
-  const radius = Math.min(halfX,halfY)*.28;
-  const phase = time * .022;
-  const clouds = frames.map((f,i)=>{
-    const angle = i*2.399963 + phase + .14*Math.sin(time*.11+i);
-    const reach = Math.sqrt((i+.45)/frames.length);
-    const wave = Math.sin(angle*2+time*.085);
-    const depth = -1 + 2.4*wave;
-    const size = radius * Math.max(.78,Math.min(1.22,f.radius/1.6));
-    const scale = size/f.radius;
-    return { ...f, size, scale, x: Math.cos(angle)*halfX*reach*.83,
-      y: Math.sin(angle)*halfY*reach*.74 - halfY*.065, depth };
-  });
-  for (let pass=0; pass<8; pass++) {
-    for (const [i,a] of clouds.entries()) {
-      for (let j=0;j<i;j++) {
-        const b = clouds[j], dx=a.x-b.x, dy=a.y-b.y;
-        const d = Math.hypot(dx,dy) || .001;
-        const separation = (a.size+b.size)*1.08;
-        const shift = Math.max(0,separation-d)*.5/d;
-        a.x+=dx*shift; a.y+=dy*shift;
-        b.x-=dx*shift; b.y-=dy*shift;
-      }
-      {
-        const dy = a.y-halfY*.53;
-        const d = Math.hypot(a.x,dy) || .001;
-        const shift = Math.max(0,a.size+halfY*.14-d)/d;
-        a.x+=a.x*shift;
-        a.y+=dy*shift;
-      }
-      const mx = halfX*.92-a.size*.88, my = halfY*.80-a.size*.76;
-      a.x=Math.max(-mx,Math.min(mx,a.x));
-      a.y=Math.max(-my,Math.min(my-.45,a.y));
-    }
-  }
-  for (const c of clouds) {
-    const offset = center.map((v,i)=>v-c.center[i]+c.x*right[i]+c.y*up[i]+c.depth*back[i]);
-    targets.set(c.cid,{pivot:c.center,offset,scale:c.scale,stretch:[1,1.14,1],alpha:1});
-  }
-  return targets;
-}
-
-function stepGalaxyGather(plan, k, aspect, time) {
+// The overview uses the orbital positions shared with the station.
+function stepGalaxyGather(plan, k) {
   const gl = holoCam.gl;
   if (!gl || !truthNebula.loaded) return;
   if (!holoCam.gather) holoCam.gather = new Map();
@@ -5785,8 +5720,6 @@ function stepGalaxyGather(plan, k, aspect, time) {
   const frames = ()=>gl.skyClusters.map(({cl})=>({cid:cl.id,...galaxyWorldFrame(cl.id)}));
   if (tracking) {
     layout = holoCam.shipLayout ??= shipCloudLayout(frames(),truthNebula.clusterLinks);
-  } else if (!plan && state.layer === 'galaxy' && !introCinema.active && !state.focused && !cinemaDirector.active) {
-    layout = cloudLayout(frames(),aspect,gl.fovY,time);
   }
   const entries = [];
   for (const [cid, baseTarget] of galaxyGatherTargets(plan, truthNebula.clusters)) {
@@ -10591,7 +10524,7 @@ function drawHolo3DFrame(dt = 0.016) {
       const settledConjs = state.settledConjectures || conjectureRecords().filter(hasVerdict);
       holoCam.gl.syncTruthDag(truthNebula.stars, truthNebula.edges, truthNebula.clusters, glNebPalette, truthGrowth.recentByCluster, isLight, settledConjs, frontierForEngine());
     }
-    stepGalaxyGather(gatherPlan, (state.quiet || reduced) ? 1 : fly, stageAspect, t);
+    stepGalaxyGather(gatherPlan, (state.quiet || reduced) ? 1 : fly);
     // The station geometry is static; live data only animates it. Keep every
     // department on screen even before (or without) a live observation.
     const stationDepartments = departments().length ? departments() : Object.keys(holoWorld).map(id => ({ id }));
@@ -11289,28 +11222,6 @@ function drawHolo3DFrame(dt = 0.016) {
         ctx.beginPath(); ctx.arc(s.x, s.y, 3.2, 0, Math.PI * 2); ctx.fill();
       }
     }
-  };
-
-  // Helper: crisp unboxed whisper-clean holographic caption (safe-clamped clear of right stacked console!)
-  const drawHoloText = (wx, wy, wz, text, rgb, isHot = false, size = 9.5) => {
-    const pt = project(wx, wy, wz);
-    if (!pt) return;
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = Math.max(0, Math.min(1, holoCam.stationAlpha));
-    ctx.font = `${isHot ? '600' : '500'} ${size}px "Geist Mono", -apple-system, "PingFang SC", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const halfText = ctx.measureText(text).width * 0.5;
-    const minTx = 26 + halfText;
-    const maxTx = rightGutter > 0 ? w - rightGutter - 18 - halfText : w - 26 - halfText;
-    const tx = Math.max(minTx, Math.min(maxTx, pt.x));
-    ctx.lineWidth = 3.0;
-    ctx.strokeStyle = isLight ? 'rgba(248, 245, 238, 0.94)' : 'rgba(4, 7, 12, 0.92)';
-    ctx.strokeText(text, tx, pt.y);
-    ctx.fillStyle = isLight ? rgba(rgb, isHot ? 0.96 : 0.86) : rgba(rgb, isHot ? 0.96 : 0.72);
-    ctx.fillText(text, tx, pt.y);
-    ctx.restore();
   };
 
   ctx.save();
@@ -12123,7 +12034,6 @@ function drawHolo3DFrame(dt = 0.016) {
   }
 
   // Verified Collaborating Scholars Deep-Space Radio Beacon Waves (05 学术交流 dish -> right horizon beacons!)
-  const scholarCount = outreachScholarCount();
   if (useGL && holoCam.stationAlpha > 0.25) {
     const dishPt = project(5.85, 1.38, 1.90);
     const farPt = project(11.4, 2.95, 2.15);
@@ -12245,43 +12155,6 @@ function drawHolo3DFrame(dt = 0.016) {
     ctx.restore();
   }
 
-  // Minimalist KPR wing & dual-branch designations placed cleanly in open negative space (desktop/tablet only; suppressed on narrow phones to prevent text pileups!)
-  if (w > 700) {
-    const os = state.outreachStats || {};
-    const wingLabelCol = isLight ? [15, 31, 46] : isBlueprint ? [96, 255, 162] : [168, 198, 224];
-    const mathesisLabelCol = isLight ? [154, 84, 8] : isBlueprint ? [168, 255, 118] : [236, 200, 134];
-    const bridgeLabelCol = isLight ? [11, 107, 101] : isBlueprint ? [64, 255, 146] : [148, 224, 238];
-    const activeVerRun = countRunning(department('verification')) || 0;
-    drawHoloText(-5.55, 2.26, -2.75, tr('hud_sec1', 'SEC.01 // 理论生产翼（猜想 · 书稿）'), wingLabelCol, sec1Hot || holoCam.stationFocus > 0.5, 8.6);
-    drawHoloText( 5.55, 2.38, -2.75, tr('hud_sec2', `SEC.02 // 论文 · Mathesis · ${scholarCount} 合作学者`, { n: scholarCount }), wingLabelCol, sec2Hot || holoCam.stationFocus > 0.5, 8.6);
-    drawHoloText(-1.55, 0.10,  4.68, tr('hud_branch_a', 'BRANCH A // 独立评审滑轨'), isBlueprint ? [64, 255, 146] : revBranchRGB, sec3Hot || holoCam.stationFocus > 0.5, 8.0);
-    drawHoloText( 1.55, 0.10,  4.68, tr('hud_branch_b', 'BRANCH B // 工具表达滑轨'), isBlueprint ? [96, 255, 178] : stuBranchRGB, sec4Hot || holoCam.stationFocus > 0.5, 8.0);
-    drawHoloText( 8.05, 0.18, -0.25, tr('hud_mathesis', `Mathesis ⇄ ${scholarCount} 合作学者`, { n: scholarCount }), mathesisLabelCol, poHot || holoCam.stationFocus > 0.5, 8.4);
-    if (activeId === 'outreach') {
-      drawHoloText(
-        8.05, 0.88, 1.90,
-        tr('hud_outreach_detail', `✦ ${scholarCount} 合作 · ${os.replied_scholars || 485} 回信 · ${os.contacted_scholars || 1049} 联络 · ${os.joint_papers || 32} 联合论文`, {
-          n: scholarCount,
-          replied: os.replied_scholars || 485,
-          contacted: os.contacted_scholars || 1049,
-          joint: os.joint_papers || 32
-        }),
-        mathesisLabelCol,
-        true,
-        8.2
-      );
-    }
-    if (holoCam.stationFocus > 0.45) {
-      drawHoloText(-2.58, 0.52, -1.06, tr('hud_station_left_live', `⚡ 猜想·书稿 ⇄ Lean 核枢 · ${activeVerRun} 项实时核验`, { run: activeVerRun }), bridgeLabelCol, true, 8.8);
-      drawHoloText( 2.65, 0.52, -1.06, tr('hud_station_right_live', '✦ 自动论文工厂 ⇄ Mathesis · 持续产出'), mathesisLabelCol, true, 8.8);
-      drawHoloText( 0.0,  0.12,  5.62, tr('hud_station_loop_tag', `24/7 ACTIVE LOOP // 猜想 → 形式化 → 书稿论文 → ${scholarCount} 学者回流`, { n: scholarCount }), bridgeLabelCol, true, 8.4);
-    } else {
-      if (thHot || bkHot) drawHoloText(-2.58, 0.26, -1.16, tr('hud_left_bridge', '理论生产 ⇄ Lean 核枢'), bridgeLabelCol, true, 8.8);
-      if (pbHot || coHot) drawHoloText( 2.65, 0.26, -1.16, tr('hud_right_bridge', 'Lean 核枢 ⇄ 自动论文'), bridgeLabelCol, true, 8.8);
-    }
-    if (sec3Hot)        drawHoloText( 0.0,  0.10,  5.24, tr('hud_rev_tap', `评审支路接入 → ${langDeptLabel(holoCam.rheostatRevTargetId, '数学攻坚')}`, { dept: langDeptLabel(holoCam.rheostatRevTargetId, '数学攻坚') }), isBlueprint ? [64, 255, 146] : revBranchRGB, true, 8.5);
-    if (sec4Hot)        drawHoloText( 0.0,  0.10,  5.24, tr('hud_stu_tap', `工具支路接入 → ${langDeptLabel(holoCam.rheostatStuTargetId, '论文与知识')}`, { dept: langDeptLabel(holoCam.rheostatStuTargetId, '论文与知识') }), isBlueprint ? [96, 255, 178] : stuBranchRGB, true, 8.5);
-  }
   ctx.restore();
 }
 
@@ -12868,7 +12741,13 @@ function applyLayer(layer, audible = true) {
   updateLayerHint(next);
   if (changed) {
     if (next === 'galaxy' || next === 'ship') void loadStarfieldEvidence();
-    if (next !== 'galaxy') for (const cell of state.cells.values()) showStationLabel(cell, 4000);
+    if (next === 'station') {
+      for (const cell of state.cells.values()) {
+        clearTimeout(cell.noticeTimer);
+        cell.noticeUntil = 0;
+        cell.button.classList.remove('is-label-notice');
+      }
+    }
     if (audible) sciFiAudio.playLayer(next);
   }
 }
@@ -12879,7 +12758,7 @@ function updateLayerHint(layer = state.layer) {
     hint.textContent = layer === 'galaxy'
       ? tr('hint_galaxy', '浩瀚星空真值 DAG 穹顶 · 点击任意星系飞入节点网络 · Shift+划动拨弦')
       : layer === 'station'
-        ? tr('hint_station', '24/7 活态轨道空间站 · 实时循环产线与滑轨支路 · 点击部门飞入舱内')
+        ? ''
         : tr('layer_ship_title', '自动跟拍 Lean4Human 母舰');
   }
 }
