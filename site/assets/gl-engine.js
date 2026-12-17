@@ -343,7 +343,6 @@
   uniform float uGalaxyBoost; // 0.0 (mix/station) .. 1.0 (cosmos / galaxy focus)
   uniform sampler2D uDensity;
   uniform vec2 uDensityScale;
-  uniform bool uShipView;
   uniform float uAspect;
   uniform float uNdcShiftX;
   out vec4 fragColor;
@@ -454,11 +453,6 @@
       float strand = noise(skyP * vec2(28.,47.) + n1*4.);
       float grain = .52 + .72*strand + .32*n1;
       vec3 glow = (.62*veil*mist + .47*ridge*core) * grain;
-      if (uShipView) {
-        // Narrow ridges follow the projected DAG. Limit diffuse light at close range.
-        float dust = .012*veil + .068*smoothstep(.045,.55,density.g);
-        glow = mix(vec3(.76,.84,.88),vec3(.96,.89,.76),tint.y) * dust * (.64+.44*strand);
-      }
       if (uTheme > .5) glow = vec3(.04,.59,.29)*glow.g;
       col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
     }
@@ -964,7 +958,7 @@
       float weight = mix(.48, 1., aAlpha) * (gi == 8 ? .25 : 1.);
       vAlpha = weight * (1.+1.8*nearField) * genMask * uGatherAlpha[gi] * (1. - .72*uGrowthDetail[gi]);
       if (uSurveyDepth > 0.) {
-          gl_PointSize *= .34;
+        gl_PointSize *= .56;
         vAlpha *= .63;
       }
       vCol = vec3(.5+.49*cos(float(gi)*2.4 + aGen*1.8), smoothstep(.4,.98,aGen), 0.);
@@ -1008,10 +1002,9 @@
       // Keep nearby stars distinct as the camera passes through their cloud.
       float local = 1. - smoothstep(.02, .40, abs(clip.w/uSurveyDepth - 1.));
       if (isCloud > .5) {
-        vAlpha *= .08;
+        vAlpha *= .15;
       } else if (vAlpha > 0.) {
-        float closePass = 1. - smoothstep(4.,7.,uSurveyDepth);
-        gl_PointSize = clamp(gl_PointSize * (.29 + .055*local + .22*closePass), (1.9+closePass)*uDpr, 10.*uDpr);
+        gl_PointSize = clamp(gl_PointSize * (.29 + .055*local), 1.9*uDpr, 10.*uDpr);
         vAlpha = clamp(vAlpha * (.62 + .86*local), .22, .98);
         vCol = mix(vCol, vec3(.80, .90, 1.), .30);
       }
@@ -1498,23 +1491,6 @@
       });
       g.tower = hullMeshes(Lean4HumanFrontier.tower());
       g.craft = hullMeshes(Lean4HumanFrontier.craft());
-      // The survey probes share one faceted delta-wing mesh, nose along +X.
-      const probe = new MeshBuilder();
-      probe.addOctahedron(.12,0,0,1.17,.26,.29,2,0);
-      probe.addOctahedron(.16,.17,0,.53,.17,.19,4,0);
-      for (const s of [-1,1]) {
-        const nose=[1.12,0,0], tip=[-.93,.19,s*1.02], aft=[-.48,0,s*.15];
-        const ridge=[-.14,.19,s*.28];
-        const panel=(pts,mat)=>probe.addPolygon(s>0 ? pts : pts.reverse(),mat);
-        panel([nose,ridge,tip],5);
-        panel([tip,ridge,aft],2);
-        panel([aft,ridge,nose],1);
-        panel([nose,tip,aft],2);
-        probe.addBox(-.52,.04,s*.32,.68,.18,.18,2);
-        probe.addBox(-.88,.04,s*.32,.09,.14,.14,3);
-        probe.addBox(-.82,.17,s*.92,.16,.07,.10,4);
-      }
-      g.probe=probe.build(gl,41);
       g.hullMeshes = hullMeshes;
     }
 
@@ -2608,7 +2584,6 @@
         gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
         gl.uniform1i(sk.u.uDensity, 0);
         gl.uniform2f(sk.u.uDensityScale, densityW / this.bloomA.w, densityH / this.bloomA.h);
-        gl.uniform1i(sk.u.uShipView, params.shipView ? 1 : 0);
         gl.uniform1f(sk.u.uTheme, themeIdx);
         gl.uniform1f(sk.u.uTime, tAnim);
         gl.uniform1f(sk.u.uYaw, this.yaw);
@@ -2877,10 +2852,6 @@
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
             drawHull(this.vesselMesh, vessel.alpha, 0.55);
-            for (const probe of vessel.probes || []) {
-              this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale);
-              this.drawMesh(this.geo.probe,this.modelMat,this.geo.tints.cyan,.85,1,themeIdx,tAnim,.32,probe.alpha);
-            }
           }
           for (const c of craft) {
             this.aimMatrix(this.modelMat, c.pos, c.dir, c.spin, c.scale);
