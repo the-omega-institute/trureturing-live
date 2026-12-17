@@ -774,18 +774,14 @@ function departmentCounts(d) {
   ];
 }
 
-function agentPresence(p = state.stream?.lean4human_presence, now = Date.now()) {
-  const age = now - timestamp(p?.observed_at);
-  return p && age >= -30000 && age <= LIVE_STALE_MS
-    && [p.online, p.working, p.waiting].every(n => Number.isSafeInteger(n) && n >= 0)
-    && p.online === p.working + p.waiting ? p : null;
-}
-
 function renderAgentMonitor() {
   const panel = $('#agent-panel');
   const button = $('#agent-monitor button');
-  const p = agentPresence();
-  const usable = Boolean(p);
+  const p = state.stream?.lean4human_presence;
+  const age = Date.now() - timestamp(p?.observed_at);
+  const usable = p && age >= -30000 && age <= LIVE_STALE_MS
+    && [p.online, p.working, p.waiting].every(n => Number.isSafeInteger(n) && n >= 0)
+    && p.online === p.working + p.waiting;
   button.textContent = usable ? 'Agents ' + p.online : 'Agents';
   button.setAttribute('aria-label', L('Lean4Human 在线会话与部门产出', 'Lean4Human online sessions and department output'));
   if (panel.hidden) return;
@@ -3862,7 +3858,7 @@ function initLean4Human(data) {
   lean4human.key = `${data.synced_at}:${data.problems.length}`;
   lean4human.stars = null;
   lean4human.patrol = api.patrol(data);
-  lean4human.survey = { follow:true, route: api.surveyRoute(data), nav: { at: 0, to: null, since: 0 }, lit: new Set() };
+  lean4human.survey = { route: api.surveyRoute(data), nav: { at: 0, to: null, since: 0 }, lit: new Set() };
   const fields = lean4human.survey.fields = new Map();
   for (const [,status,cid] of data.problems) {
     if (!fields.has(cid)) fields.set(cid, { settled: 0, open: 0 });
@@ -3984,37 +3980,7 @@ function surveyLane(target) {
   return survey.lanes.get(target.index);
 }
 
-function syncLiveFlight(survey, now) {
-  if (!survey?.follow || survey.sourceEvents === truthGrowth.recentSprouts) return;
-  survey.sourceEvents = truthGrowth.recentSprouts;
-  const previews = new Set(truthGrowth.recentRaw?.filter(e=>e.preview).map(e=>e.module+'/'+e.commit));
-  const latest = survey.sourceEvents.filter(e => !e.preview && !previews.has(e.module+'/'+e.commit) && Number.isFinite(timestamp(e.at)) &&
-    galaxyNodeSourceUrl(e.module,e.commit)).sort((a,b)=>timestamp(b.at)-timestamp(a.at))[0];
-  const previous = survey.live?.route.at(-1);
-  if (!latest || (previous && (timestamp(previous.at)>=timestamp(latest.at) ||
-      previous.module===latest.module && previous.commit===latest.commit))) return;
-  survey.live = { route:previous ? [previous,latest] : [latest],
-    nav:{at:0,to:previous ? 1 : null,since:now} };
-}
-
-function moduleStation(target,mesh,scale,progress) {
-  const gl=holoCam.gl, cid=target.cid;
-  const star=gl.mapSkyPoint(target.x/1000,target.y/1000,target.z/1000,cid);
-  const cluster=skyCluster(cid);
-  const center=cluster ? gl.applyGather([cluster.x,cluster.y,cluster.z],cid)
-    : gl.mapSkyPoint(...truthNebula.stars[target.parentIdx].slice(0,3).map(v=>v/1000),cid);
-  const normal=followingShip() && holoCam.shipLayout?.get(cid)?.normal || [0,1,0];
-  const radial=unit3(star.map((v,i)=>v-center[i]));
-  const tangent=unit3(cross3(normal,radial));
-  const height=Math.max(mesh.stern*scale*1.85,.40);
-  const pos=star.map((v,i)=>v+normal[i]*height+(.5-progress)*.53*tangent[i]-.21*radial[i]);
-  const direction=unit3(star.map((v,i)=>v-pos[i]));
-  return {pos,normal,direction,star,bearing:Math.atan2(star[0],star[2])+.22,
-    anchor:pos.map((v,i)=>v*.76+star[i]*.24)};
-}
-
 function vesselStation(target, mesh, scale, progress) {
-  if (target.module) return moduleStation(target,mesh,scale,progress);
   const star = frontierWorld(target.index);
   if (!star) return null;
   const gl = holoCam.gl;
@@ -4051,21 +4017,17 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   const mesh = gl.setVesselCrew(crew, lean4human.docked);
   if (!mesh) return null;
   const tracking = followingShip();
-  const survey = lean4human.survey;
-  if (tracking) syncLiveFlight(survey,nowMs);
-  const live = tracking && survey?.follow && survey.live;
-  if (tracking && survey?.follow && !live) return null;
   const want = tracking ? 1 : galaxyFocused || holoCam.fullAtlasAlpha > 0.35 ? 0 : clamp01((holoCam.galaxyAlpha - 0.02) / 0.4);
   lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
-  const frame=tracking && !live && shipFraming(gl,surveyWidth);
-  const scale = live ? api.vesselScale(crew)*.085 : tracking ? frame.radius/mesh.stern
+  const frame=tracking && shipFraming(gl,surveyWidth);
+  const scale = tracking ? frame.radius/mesh.stern
     : api.vesselScale(crew) * (state.layer === 'galaxy' ? .46 : 1);
   const still = state.quiet || reduced;
   const pace = api.tempo(crew);
-  const route = live?.route || (tracking ? survey.route : lean4human.patrol);
+  const route = tracking ? lean4human.survey.route : lean4human.patrol;
   const dwellMs = tracking ? 8400 : 9000 / pace, moveMs = tracking ? FLIGHT_MS : 5200 / pace;
   const count = route.length;
-  const nav = live?.nav || (tracking ? survey.nav : lean4human.nav);
+  const nav = tracking ? lean4human.survey.nav : lean4human.nav;
   const station = (i, progress) => vesselStation(route[i], mesh, scale, progress);
   // A stop the visitor can see: clear of the top bar, the bottom deck, the right-hand panels,
   // the Akasha Eye and, while a discoverer is picked, the card docked on the left.
@@ -4081,11 +4043,10 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
     return [a, b].every(p => p.x > minX && p.x < maxSafeX - 150 && p.y > 130 && p.y < h - 170);
   };
   if (still) {
-    if (live && nav.to != null) nav.at=nav.to;
     nav.to = null;
   } else if (nav.to == null) {
     if (!nav.since) nav.since = nowMs;
-    if (!live && (nowMs - nav.since > dwellMs || (nowMs - nav.since > 1200 && !inView(nav.at)))) {
+    if (nowMs - nav.since > dwellMs || (nowMs - nav.since > 1200 && !inView(nav.at))) {
       let next = (nav.at + 1) % count;
       for (let k = 1; k < count; k++) {
         if (inView((nav.at + k) % count)) { next = (nav.at + k) % count; break; }
@@ -4125,8 +4086,6 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
   return {
     pos, dir, scale, roll, lamp, frame, alpha: tracking ? 1 : lean4human.alpha * clear,
-    bearing: live ? a.bearing + Math.atan2(Math.sin(b.bearing-a.bearing),Math.cos(b.bearing-a.bearing))*e : 0,
-    normal:live && unit3(a.normal.map((v,i)=>v+(b.normal[i]-v)*e)),
     anchor:a.anchor && b.anchor && a.anchor.map((v,i)=>v+(b.anchor[i]-v)*e),
     departure: tracking && !holding ? a.pos : null,
     dock: gl.aimPoint(pos, dir, roll, scale, mesh.dock),
@@ -5117,10 +5076,7 @@ function openVesselCard(hit, quiet = false) {
     box.append(actions);
     return box;
   };
-  if (!picked && holoCam.vesselPose?.target?.module) {
-    const target=holoCam.vesselPose.target;
-    parts.push(external(target.module+' ↗',galaxyNodeSourceUrl(target.module,target.commit),'gnc-link'));
-  } else if (!picked && holoCam.vesselPose?.target) {
+  if (!picked && holoCam.vesselPose?.target) {
     const target = holoCam.vesselPose.target;
     const lines = frontierTargetLines(target);
     const box = element('div', '', 'vc-target');
@@ -9464,13 +9420,6 @@ function syncSurveyOptions(survey, start) {
     surveySelect.title = L('选择研究航线','Research route');
     surveyOptions.setAttribute('aria-label',surveySelect.title);
     surveyOptions.replaceChildren();
-    if (survey.follow != null) {
-      const button = element('button',L('自动跟踪','Auto follow'));
-      button.type='button';
-      button.value='live';
-      button.dataset.number='LIVE';
-      surveyOptions.append(button);
-    }
     survey.route.forEach((entry,i)=>{
       if (entry.part !== 1) return;
       const button = element('button',entry.theme[curLang()]);
@@ -9494,16 +9443,9 @@ surveyOptions.addEventListener('click', e=>{
   const button = e.target.closest('button');
   const survey = lean4human.survey;
   if (!button || !survey) return;
-  if (button.value==='live') {
-    survey.follow=true;
-    surveyStatus('');
-    toggleSurveyOptions(false,true);
-    return;
-  }
   const at = Number(button.value);
   if (survey.route[at]?.part !== 1) return;
   if (button.getAttribute('aria-current') !== 'true') {
-    if (survey.follow) survey.follow=false;
     survey.nav = {at,to:null,since:performance.now()};
     survey.lit.delete(survey.route[at].index);
     syncSurveyOptions(survey,at);
@@ -9777,20 +9719,6 @@ function shipFraming(gl,width) {
 }
 
 function followVesselCamera(gl, pose, width, w) {
-  if (pose.target.module) {
-    const yaw=shipView.yaw+pose.bearing;
-    const right=unit3(cross3(pose.normal,[Math.sin(yaw),0,Math.cos(yaw)]));
-    const flat=cross3(right,pose.normal);
-    const elevation=.085+shipView.pitch*.65;
-    const back=flat.map((v,i)=>v*Math.cos(elevation)+pose.normal[i]*Math.sin(elevation));
-    const up=cross3(back,right);
-    const distance=(width<680 ? 1.85 : 2.65)*Math.max(.76,shipView.zoom);
-    const drop=distance*Math.tan(.36)*.28;
-    const look=pose.anchor.map((v,i)=>v-up[i]*drop);
-    pose.surveyDepth=distance;
-    gl.setCamera(Math.atan2(back[0],back[2]),Math.asin(back[1]),distance,...look,1-width/w,pose.normal,.72);
-    return;
-  }
   const {yaw,pitch,right,up,back,center,fit,halfY,fovY}=pose.frame;
   const distance=Math.max(1.25,fit*shipView.zoom*(width<680 ? .72 : .65));
   const follow=Math.max(.83,growthEase((1-shipView.zoom)/.72));
@@ -9812,291 +9740,7 @@ function followVesselCamera(gl, pose, width, w) {
   gl.setCamera(yaw,pitch,distance,...look,1-width/w,[0,1,0],fovY);
 }
 
-// A fresh module has a sky position before it has published edges. Illuminate
-// one nearby component without inventing a connection to the arrival marker.
-function drawLocalField(ctx,pose,p,width,time,color) {
-  const {stars,projX,projY,projZ,baseCount}=truthNebula;
-  const adj=nebulaAdjacency();
-  const reach=Math.min(width,holoCam.gl.cssH)*.39;
-  const near=new Map();
-  for (let i=0;i<baseCount;i++) {
-    if (stars[i][3]!==pose.target.cid || !adj.has(i)) continue;
-    const x=projX[i], y=projY[i];
-    if (x<0 || x>width || y<0 || y>holoCam.gl.cssH || Math.abs(projZ[i]-p.z)>1.55) continue;
-    const d=Math.hypot(x-p.x,y-p.y);
-    if (d<reach) near.set(i,{id:i,x,y,heat:1-d/reach,fade:1,links:[]});
-  }
-  if (!near.size) return;
-  const root=surveyTarget(near,truthNebula.edges,reach*.55);
-  if (!root.links.length) return;
-  ctx.save();
-  ctx.strokeStyle=ctx.fillStyle=color;
-  const seen=new Set([root]);
-  const wave=pose.still ? 1 : Math.min(1,pose.hold*3);
-  for (const a of seen) {
-    for (const b of a.links) {
-      if (seen.has(b) || seen.size>=14) continue;
-      const u=pose.still ? 1 : (time*.37+1-seen.size/16)%1;
-      ctx.globalAlpha=.48*wave;
-      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
-      ctx.globalAlpha=.95*wave;
-      ctx.beginPath();ctx.arc(a.x+(b.x-a.x)*u,a.y+(b.y-a.y)*u,1.3,0,2*Math.PI);ctx.fill();
-      seen.add(b);
-    }
-    ctx.globalAlpha=.88*wave;
-    ctx.beginPath();ctx.arc(a.x,a.y,a===root?3:1.8,0,2*Math.PI);ctx.fill();
-  }
-  ctx.restore();
-}
-
-// Presence reports aggregate counts. Slots represent sessions, never identities.
-function stepProbeFleet(gl,pose,survey,width,time,presence=agentPresence()) {
-  pose.presence=presence;
-  const probes=pose.probes=[];
-  const fleet=survey.fleet ??= [];
-  fleet.length=presence?.online || 0;
-  if (!fleet.length) return;
-
-  const {Vector3}=StationCurves;
-  const hub=new Vector3(...pose.pos);
-  const up=new Vector3(...pose.normal);
-  const yaw=pose.bearing+shipView.yaw-.23*Math.sin(shipView.yaw);
-  const right=up.clone().cross(new Vector3(Math.sin(yaw),0,Math.cos(yaw))).normalize();
-  const back=right.clone().cross(up);
-  const compact=width<680;
-  const span=Math.min(width*.42,gl.cssH*.54);
-  const density=Math.min(1,Math.sqrt((compact?6:10)/fleet.length));
-  const radius=(compact?10:15)*density;
-  const center=gl.project(...pose.pos);
-  if (!center) return;
-  const columns=Math.max(2,Math.ceil(Math.sqrt(presence.working*.62)));
-  const rows=Math.ceil(presence.working/(2*columns));
-  const spread=pose.holding ? 1 : 1-.24*Math.sin(pose.transit*Math.PI);
-
-  for (let i=0;i<fleet.length;i++) {
-    const active=i<presence.working;
-    const slot=fleet[i] ??= {active,offset:new Vector3()};
-    if (slot.active!==active) {
-      slot.start=time;
-      slot.origin=slot.offset.clone();
-      slot.active=active;
-      slot.index=null;
-    }
-    const seed=(i*.61803398875)%1;
-    const cycle=pose.still ? .45 : time/(4.6+seed*3.8)+seed;
-    const t=cycle*2*Math.PI;
-    const direction=right.clone();
-    let x,y,z;
-    if (active) {
-      const side=i%2 ? 1 : -1;
-      const col=Math.floor(i/2)%columns, row=Math.floor(i/(2*columns));
-      const dx=(.72*span)/columns;
-      const dy=gl.cssH*.30/Math.max(2,rows);
-      const lane=(row+.5)/Math.max(1,rows);
-      x=side*(.26*span+dx*(col+.5+.28*Math.sin(t)));
-      y=gl.cssH*(.11-.27*lane)+dy*(.36*Math.cos(1.3*t+i)+(col%2 ? .33 : -.33));
-      z=gl.cssH*(.065*Math.sin(t*.71+i)+.035*side);
-      direction.multiplyScalar(side).addScaledVector(up,-.54+.31*Math.cos(t))
-        .addScaledVector(back,.56*Math.sin(t*.72));
-    } else {
-      const j=i-presence.working;
-      const angle=Math.PI*2*(j+.5)/presence.waiting+time*.23;
-      const orbit=Math.min(span*.72,pose.stern*pose.scale*center.s+radius*2.1+6);
-      x=orbit*Math.cos(angle);
-      y=orbit*.73*Math.sin(angle);
-      z=orbit*.46*Math.sin(angle);
-      direction.multiplyScalar(-Math.sin(angle)).addScaledVector(up,.73*Math.cos(angle))
-        .addScaledVector(back,.46*Math.cos(angle));
-    }
-    const offset=right.clone().multiplyScalar(x).addScaledVector(up,y).addScaledVector(back,z)
-      .multiplyScalar(spread/center.s);
-    const progress=pose.still || slot.start==null ? 1 : growthEase((time-slot.start)/(1.1+seed*.65));
-    if (progress<1) {
-      offset.lerp(slot.origin,1-progress);
-    } else slot.start=slot.origin=null;
-    slot.offset.copy(offset);
-    const pos=offset.add(hub).toArray();
-    const screen=gl.project(...pos);
-    const scale=radius/center.s;
-    probes.push({pos,dir:direction.normalize().toArray(),bank:.74+.29*Math.sin(t*.87),
-      scale,screen,alpha:active ? 1 : .68,slot,i,active,cycle,progress});
-  }
-}
-
-// The scanner samples visible atlas stars. Keep the chosen index until the
-// sweep ends so rotating the camera moves both ends of the beam together.
-function probeTarget(probe,picks,used,phase,reach,bottom,focus,probes) {
-  const {screen,slot}=probe;
-  let best=null,score=Infinity;
-  for (const node of picks) {
-    if (node.kind!=='star' || used.has(node.idx) || node.y>bottom) continue;
-    const dx=node.x-screen.x, dy=node.y-screen.y;
-    if (dy<reach*.15 || dy>reach || Math.abs(dx)>reach*.58 ||
-        Math.hypot(node.x-focus.x,node.y-focus.y)<30) continue;
-    if (probes.some(p=>p.screen && Math.hypot(node.x-p.screen.x,node.y-p.screen.y)<26)) continue;
-    if (probes.some(p=>p.tip && Math.hypot(node.x-p.tip.x,node.y-p.tip.y)<20)) continue;
-    if (slot.phase===phase && slot.index===node.idx) return node;
-    const cost=Math.abs(dx-reach*.17*Math.sin(phase+probe.i))+Math.abs(dy-.64*reach)*.56;
-    if (cost<score) { score=cost; best=node; }
-  }
-  slot.index=best?.idx;
-  slot.phase=phase;
-  return best;
-}
-
-function drawProbeFleet(gl,ctx,pose,width,time,color) {
-  if (!pose.probes) return;
-  const compact=width<680;
-  const reach=Math.min(gl.cssH*.31,width*.39);
-  const bottom=gl.cssH-(compact ? 115 : 190);
-  const used=new Set();
-  const focus=gl.project(...pose.star);
-  ctx.save();
-  ctx.beginPath();ctx.rect(0,0,width,gl.cssH);ctx.clip();
-  ctx.strokeStyle=ctx.fillStyle=ctx.shadowColor=color;
-  ctx.lineWidth=1;
-  for (const probe of pose.probes) {
-    const {pos,dir,bank,scale,screen,i,active,alpha,cycle}=probe;
-    if (!screen) continue;
-    const phase=Math.floor(cycle), u=cycle-phase;
-    const power=alpha*(.75+.2*Math.sin(time*3+i));
-    ctx.shadowBlur=6;
-    for (const side of [-1,1]) {
-      const jet=x=>gl.project(...gl.aimPoint(pos,dir,bank,scale,[x,.04,side*.32]));
-      const a=jet(-.88), b=jet(-1.1-power*.82);
-      if (!a || !b) continue;
-      const tail=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
-      tail.addColorStop(0,color);tail.addColorStop(1,color+'00');
-      ctx.strokeStyle=tail;
-      ctx.globalAlpha=alpha;
-      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
-      ctx.beginPath();ctx.arc(a.x,a.y,1.25,0,Math.PI*2);ctx.fill();
-    }
-    ctx.shadowBlur=0;
-    if (!active || !focus || !pose.holding || probe.progress<.95) continue;
-    const q=probeTarget(probe,galaxyDetail.picks,used,phase,reach,bottom,focus,pose.probes);
-    if (!q) continue;
-    used.add(q.idx);
-    probe.tip=q;
-    const beam=growthEase(u*5)*growthEase((1-u)*5);
-    const g=ctx.createLinearGradient(screen.x,screen.y,q.x,q.y);
-    g.addColorStop(0,color+'40');g.addColorStop(1,color+'08');
-    ctx.globalAlpha=beam;
-    ctx.fillStyle=g;
-    const spread=compact ? 9 : 17;
-    ctx.beginPath();ctx.moveTo(screen.x,screen.y);ctx.lineTo(q.x-spread,q.y);
-    ctx.quadraticCurveTo(q.x,q.y+4,q.x+spread,q.y);ctx.fill();
-    ctx.fillStyle=ctx.strokeStyle=color;
-    ctx.globalAlpha=beam*.62;
-    ctx.beginPath();ctx.moveTo(screen.x,screen.y);ctx.lineTo(q.x,q.y);ctx.stroke();
-    ctx.beginPath();ctx.arc(q.x,q.y,4+u*6,0,Math.PI*2);ctx.stroke();
-    ctx.globalAlpha=beam;
-    ctx.beginPath();ctx.arc(q.x,q.y,2,0,Math.PI*2);ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
-  const {target,holding,hold}=pose;
-  const light=themeIdx===2;
-  const field=galaxyLabel(target.cid) || L('公理星带','Foundations');
-  const color=light ? '#006885' : themeIdx===1 ? '#76ffa0' : '#6ee6fa';
-  const gold=light ? '#996115' : '#ffd487';
-  const write=(id,text)=>{const el=$(id);if(el.textContent!==text) el.textContent=text;};
-  syncSurveyOptions(lean4human.survey,'live');
-  const sessions=pose.presence;
-  write('#survey-topic small',sessions
-    ? L('工作中 '+sessions.working+' · 待命 '+sessions.waiting,sessions.working+' working · '+sessions.waiting+' waiting')
-    : L('会话统计暂不可用','Sessions unavailable'));
-  $('#survey-stage').disabled=!skyCluster(target.cid);
-  write('#survey-stage','Lean4Human · '+field);
-  write('#survey-result',isStale() ? L('数据延迟','Delayed') : holding ? L('最近入库','Latest module') : L('飞往目标','In transit'));
-  const source=$('#survey-module');
-  if (source.title!==target.module || source.dataset.commit!==target.commit) {
-    source.title=target.module;
-    source.dataset.commit=target.commit;
-    source.href=galaxyNodeSourceUrl(target.module,target.commit);
-    source.textContent=target.module.split('/').slice(-2).join(' / ')+' ↗';
-  }
-  write('#survey-crew',relative(target.at)+' · '+target.commit.slice(0,8)+' · '+target.at.slice(11,19)+' UTC');
-  drawProbeFleet(gl,ctx,pose,width,time,color);
-  if (!holding) { drawSurveyWake(ctx,gl,pose,color); return; }
-  const live=lean4human.survey.live;
-  const small=width<680;
-  const p=gl.project(...pose.star), lamp=gl.project(...pose.lamp);
-  if (!p || !lamp || p.x<0 || p.x>width || p.y<0 || p.y>gl.cssH) return;
-  const node={kind:'new',module:target.module,commit:target.commit,at:target.at,cid:target.cid,
-    x:p.x,y:p.y,nx:target.x/1000,ny:target.y/1000,nz:target.z/1000};
-  pose.livePick=node;
-  ctx.save();
-  drawLocalField(ctx,pose,p,width,time,color);
-  const dx=p.x-lamp.x, dy=p.y-lamp.y, length=Math.hypot(dx,dy);
-  if (length>20) {
-    ctx.save();
-    ctx.translate(lamp.x,lamp.y);
-    ctx.rotate(Math.atan2(dy,dx));
-    const spread=Math.min(length*.32,small?32:66)*(.6+.4*pose.beam);
-    const fan=ctx.createLinearGradient(0,0,length,0);
-    fan.addColorStop(0,color+'99');
-    fan.addColorStop(.6,color+'2e');
-    fan.addColorStop(1,color+'08');
-    ctx.fillStyle=fan;
-    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(length-6,-spread);
-    ctx.quadraticCurveTo(length+6,0,length-6,spread);ctx.closePath();ctx.fill();
-    ctx.strokeStyle=color;
-    ctx.globalAlpha=.32;
-    ctx.stroke();
-    if (!pose.still) {
-      const u=(time*.48)%1;
-      ctx.globalAlpha=.65*Math.sin(u*Math.PI);
-      ctx.beginPath();ctx.moveTo((length-6)*u,-spread*u);
-      ctx.quadraticCurveTo((length+6)*u,0,(length-6)*u,spread*u);ctx.stroke();
-    }
-    ctx.restore();
-  }
-  ctx.shadowColor=color;
-  ctx.shadowBlur=7;
-  ctx.strokeStyle=color;
-  ctx.lineWidth=1.4;
-  ctx.globalAlpha=.72+.24*pose.beam;
-  ctx.beginPath();ctx.moveTo(lamp.x,lamp.y);ctx.lineTo(p.x,p.y);ctx.stroke();
-  ctx.fillStyle=color;
-  ctx.beginPath();ctx.arc(lamp.x,lamp.y,3,0,2*Math.PI);ctx.fill();
-  ctx.strokeStyle=ctx.shadowColor=ctx.fillStyle=gold;
-  const flash=live.route.length>1 && !pose.still ? Math.exp(-hold*7) : 0;
-  ctx.beginPath();ctx.arc(p.x,p.y,4+flash*6,0,Math.PI*2);ctx.fill();
-  for(let i=0;i<4;i++){
-    const t=i*Math.PI/2+time*.26;
-    ctx.beginPath();ctx.arc(p.x,p.y,14+flash*24,t,t+1.02);ctx.stroke();
-  }
-  const name=target.module.split('/').at(-1);
-  ctx.font=small ? '600 10px monospace' : '600 12px monospace';
-  const size=ctx.measureText(name).width;
-  const y=p.y+(small?34:39);
-  if (size<width-32 && y<gl.cssH-(small?98:170) && dy>28) {
-    const centered=small || (p.x+40+size>=width && p.x-40-size<0);
-    const x=centered ? Math.min(width-size-12,Math.max(12,p.x-size/2)) :
-      p.x+40+size<width ? p.x+36 : p.x-36-size;
-    const side=x>p.x ? 1 : -1;
-    ctx.globalAlpha=.7;
-    ctx.lineWidth=1;
-    ctx.shadowBlur=0;
-    if (!centered) {
-      ctx.beginPath();ctx.moveTo(p.x+side*12,p.y+12);ctx.lineTo(p.x+side*29,y-5);
-      ctx.lineTo(p.x+side*32,y-5);ctx.stroke();
-    }
-    ctx.globalAlpha=1;
-    ctx.fillStyle=light ? '#ffffffdc' : '#070e1edc';
-    ctx.fillRect(x-5,y-(small?12:14),size+10,small?17:20);
-    pose.liveLabel={left:x-6,right:x+size+6,top:y-16,bottom:y+7};
-    ctx.fillStyle=gold;
-    ctx.fillText(name,x,y);
-  }
-  ctx.restore();
-}
-
 function drawSurveyOverlay(gl, ctx, width, h, pose, themeIdx, time) {
-  if (pose.target.module) return drawLiveModule(gl,ctx,width,pose,themeIdx,time);
   const survey = lean4human.survey;
   const crossing = survey.route[survey.nav.at].theme !== pose.target.theme;
   const {target, hold, holding} = pose;
@@ -10233,7 +9877,7 @@ function drawHolo3DFrame(dt = 0.016) {
   const stageAspect = Math.max(0.4, (w - rightGutter - leftDock) / Math.max(1, h));
   const gatherPlan = galaxyFrame ? galaxyGatherPlanFor(galaxyCam.cid, galaxyFrame, fovY, stageAspect) : null;
   const nowMs = performance.now();
-  const surveyNav = lean4human.survey?.follow ? lean4human.survey.live?.nav : lean4human.survey?.nav;
+  const surveyNav = lean4human.survey?.nav;
   if (state.layer === 'ship' && surveyNav) {
     pauseSurveyClock(surveyNav, nowMs, Boolean(galaxyFrame || state.focused || holoCam.dragging || !surveyOptions.hidden ||
       !$('#vessel-card').hidden || !$('#inline-browser').hidden));
@@ -10562,16 +10206,9 @@ function drawHolo3DFrame(dt = 0.016) {
     holoCam.vesselCraft = stepLaunch(nowMs, holoCam.vesselPose);
     if (tracking && holoCam.vesselPose) {
       followVesselCamera(holoCam.gl, holoCam.vesselPose, surveyWidth, w);
-      if (holoCam.vesselPose.target.module) {
-        stepProbeFleet(holoCam.gl,holoCam.vesselPose,lean4human.survey,surveyWidth,t);
-      }
     } else if (tracking) {
-      if (surveyOptions.hidden) surveyStatus(lean4human.loaded ? L('等待模块入库记录','Waiting for module updates') : lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
+      surveyStatus(lean4human.loading ? L('正在连接 Lean4Human', 'Connecting to Lean4Human')
         : L('Lean4Human 巡航数据不可用', 'Lean4Human patrol unavailable'));
-      if (lean4human.survey?.follow) {
-        syncSurveyOptions(lean4human.survey,'live');
-        $('#survey-topic small').textContent='';
-      }
     }
     const fadeElapsed = nowMs - (holoCam.themeFadeStart || -99999);
     const exposure = (fadeElapsed >= 0 && fadeElapsed < 540)
@@ -10592,7 +10229,6 @@ function drawHolo3DFrame(dt = 0.016) {
       fullAtlasAlpha: holoCam.fullAtlasAlpha,
       stationFocus: holoCam.stationFocus,
       galaxyFocused: Boolean(galaxyFrame) || tracking,
-      shipView: tracking,
       sonarRadius: sonarActive ? (sonarU * 22.0) : 0.0,
       sonarAlpha: sonarActive ? (Math.sin(sonarU * Math.PI) * 0.85) : 0.0,
       rheostatRevX: holoCam.rheostatRevX,
@@ -12278,16 +11914,6 @@ if (boardEl) {
     const x=e.clientX-rect.left, y=e.clientY-rect.top;
     const ship=followingShip();
     if (ship && vesselHitAt(x,y)) return {vessel:true};
-    if (ship) {
-      const probe=holoCam.vesselPose?.probes?.find(p=>p.screen && p.alpha>.5 &&
-        Math.hypot(x-p.screen.x,y-p.screen.y)<Math.max(12,p.scale*p.screen.s));
-      if (probe) return {probe};
-    }
-    if (ship && holoCam.vesselPose?.livePick) {
-      const {livePick:node,liveLabel:box}=holoCam.vesselPose;
-      if (Math.hypot(x-node.x,y-node.y)<=15 ||
-          (box && x>=box.left && x<=box.right && y>=box.top && y<=box.bottom)) return {node};
-    }
     const label=galaxyDetail.picks.length && galaxyDetail.labelRects?.find(r=>
       x>=r.lx && x<=r.lx+r.w && y>=r.ly && y<=r.ly+r.h);
     if (label?.node) return {node:label.node};
@@ -12375,16 +12001,6 @@ if (boardEl) {
     if (canvas.hasAttribute('title')) canvas.removeAttribute('title');
     const showTitle = followingShip() && e.pointerType !== 'touch';
     const detail = !state.focused && e.target===canvas ? detailHit(e) : null;
-    if (detail?.probe) {
-      const {i,active}=detail.probe;
-      if (showTitle) canvas.title='A'+String(i+1).padStart(2,'0')+' · '+(active
-        ? L('工作中 · 扫描示意','Working · Illustrative scan')
-        : L('待命巡航','Standby orbit'));
-      boardEl.style.cursor='pointer';
-      galaxyDetail.hoverKey=null;
-      lean4human.litHover=null;
-      return;
-    }
     if (detail) {
       const {lit}=detail;
       lean4human.litHover = lit ? lit.index : null;
@@ -12486,11 +12102,7 @@ if (boardEl) {
     if (!point) return;
     endBoardGesture(e.pointerId);
     if (point.moved || outsideTap(point, e) || state.focused || e.target !== $('#holo-3d')) return;
-    const {lit,node,lantern,vessel,probe}=detailHit(e);
-    if (probe) {
-      $('#agent-monitor button').click();
-      return;
-    }
+    const {lit,node,lantern,vessel}=detailHit(e);
     if (lit) {
       openLitProblem(lit.index, lit);
       return;
