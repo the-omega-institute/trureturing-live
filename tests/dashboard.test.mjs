@@ -1716,21 +1716,33 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
-test('Cosmos cloud packing respects viewport, depth and elapsed time', async () => {
-  const {win,dom} = await boot();
+test('Cosmos restores the station orbital positions after tracking the ship', async () => {
+  const {win,dom,scene,doc} = await boot();
   try {
-    const frames = Array.from({length:7},(_,cid)=>({cid,center:[cid-3,1,0],radius:1.4+cid*.08}));
-    const layout = (aspect,time)=>win.cloudLayout(frames,aspect,.72,time);
-    const wide = layout(1.5,0), narrow=layout(.8,0);
-    const range = (map,axis)=>{
-      const values=[...map.values()].map(c=>c.pivot[axis]+c.offset[axis]);
-      return Math.max(...values)-Math.min(...values);
-    };
-    assert.equal(wide.size,frames.length);
-    assert.ok(range(wide,0)>range(narrow,0));
-    assert.ok(range(wide,1)>7 && range(wide,2)>2);
-    assert.deepEqual(wide,layout(1.5,0));
-    assert.notDeepEqual(wide,layout(1.5,12));
+    const {holoCam,truthNebula} = scene;
+    const clusters = [0,1,2].map(id=>({id,center:[id*9000,0,0]}));
+    Object.assign(truthNebula,{loaded:true,clusters,clusterLinks:[[0,1,35,10]],
+      stars:clusters.flatMap(({id})=>[-300,0,300].map(x=>[id*9000+x,0,0,id]))});
+    let entries;
+    holoCam.gl = {skyClusters:clusters.map(cl=>({cl})),mapSkyPointBase:(x,y,z)=>[x,y,z],
+      setGather:rows=>{entries=rows;}};
+    win.applyLayer('ship');
+    win.stepGalaxyGather(null,1);
+    assert.ok(entries.some(row=>row.offset.some(Boolean)));
+    for (const layer of ['galaxy','station']) {
+      win.applyLayer(layer);
+      win.stepGalaxyGather(null,1);
+      assert.equal(entries.length,clusters.length);
+      for (const row of entries) {
+        assert.ok(row.offset.every(x=>x===0));
+        assert.equal(row.scale,1);
+        assert.ok(row.stretch.every(x=>x===1));
+        assert.equal(row.basis,undefined);
+      }
+    }
+    assert.equal(doc.querySelector('#hive-hover-hint').textContent,'');
+    win.updateHoverHint('research');
+    assert.equal(doc.querySelector('#hive-hover-hint').textContent,'');
   } finally { dom.window.close(); }
 });
 
@@ -1865,7 +1877,7 @@ test('Ship travels through stationary stars while the camera follows part of its
       setVesselCrew:()=>({lamp:[0,0,0],stern:1,dock:[0,0,0]}),aimPoint:p=>p,
       project:()=>null,setCamera:(...args)=>{camera=args;}};
     const sample=ms=>{
-      win.stepGalaxyGather(null,.1,ms<4000 ? .7 : 1.6,ms/1000);
+      win.stepGalaxyGather(null,.1);
       const pose=win.stepVessel(ms,.016,false,1200,800,1200);
       win.followVesselCamera(gl,pose,900,1200);
       return {pos:pose.pos,stars:route.map(s=>win.frontierWorld(s.index)),camera};
