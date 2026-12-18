@@ -6386,6 +6386,57 @@ function keepGalaxyNodeCardClear(selPick, bounds, now) {
   return rect;
 }
 
+// Aggregate field dependencies dip under the star plane. Cache the world-space
+// curves so the same bridges follow the camera through orbit and zoom.
+function drawSurveyBridges(ctx,gl,light) {
+  const {layout,sites,w,h}=shipView;
+  const alpha=1-surveyFocus();
+  if(!layout || alpha<=0)return;
+  const links=truthNebula.clusterLinks;
+  if(shipView.bridges?.layout!==layout || shipView.bridges.links!==links || shipView.bridges.sites!==sites) {
+    const {Vector3,CatmullRomCurve3}=StationCurves;
+    const paths=[];
+    const anchor=id=>{
+      const field=layout.get(id);
+      return new Vector3(...field.pivot).add(new Vector3(...field.offset));
+    };
+    for(const [a,b,forward,reverse=0] of links) {
+      if(!layout.has(a)||!layout.has(b)||!(forward+reverse))continue;
+      const from=anchor(a),to=anchor(b);
+      const weight=Math.min(1,Math.sqrt((forward+reverse)/600));
+      const depth=Math.min(1.65,from.distanceTo(to)*.155);
+      const pathsCount=weight>.5 ? (w<680?2:3) : 1;
+      for(let i=0;i<pathsCount;i++) {
+        const mid=from.clone().lerp(to,.5);
+        mid.y-=depth*(1+i*.13);
+        mid.z+=depth*(.8-i*.06);
+        const curve=new CatmullRomCurve3([from,mid,to]);
+        paths.push({points:curve.getPoints(40),weight,main:i===0,active:sites.has(a)||sites.has(b)});
+      }
+    }
+    shipView.bridges={layout,links,sites,paths};
+  }
+  ctx.save();
+  ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
+  for(const {points,weight,main,active} of shipView.bridges.paths) {
+    ctx.strokeStyle=light?'#295570':active?'#8acddd':'#97aecf';
+    ctx.globalAlpha=alpha*(.065+.34*weight)*(main?1:.43);
+    ctx.lineWidth=main?1:.7;
+    ctx.beginPath();
+    for(const q of points) {
+      const p=gl.project(q.x,q.y,q.z);
+      if(p)ctx.lineTo(p.x,p.y);
+    }
+    ctx.stroke();
+    if(main && weight>.35) {
+      ctx.globalAlpha*=.14;
+      ctx.lineWidth=w<680?3:6;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 // The survey shares the open galaxy's hit targets, but only labels explicit selections.
 function drawShipFields(ctx,project,palette,light,width,h,pose) {
   const small=width<680,gl=holoCam.gl;
@@ -7784,6 +7835,7 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
       holoCam.galaxyFootprints.clear();
       holoCam.projectedGalaxies.clear();
       loadGalaxyDetails();
+      if(holoCam.vesselPose?.target.module)drawSurveyBridges(ctx,holoCam.gl,isLight);
       drawGalaxyNodeLayer(ctx, null, projectNeb, nebPalette, isLight, w, h, rightGutter, growthNow);
       return;
     }
