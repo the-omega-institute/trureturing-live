@@ -1734,6 +1734,22 @@ test('Ship focus resets on zoom out and on re-entry', async () => {
   } finally {dom.window.close();}
 });
 
+test('Ship checks resolve exact live revisions without the commit API',async()=>{
+  const feed=live(),repository='the-omega-institute/trureturing',commit='a'.repeat(40);
+  feed.organization.observed_at=new Date().toISOString();
+  feed.focus_runs={[repository]:{runs:[{repository,status:'in_progress',head_sha:commit}]}};
+  const {dom,win,scene}=await boot({live:feed});
+  try {
+    scene.truthGrowth.recentSprouts=[
+      {module:'D5/A',commit},{module:'D5/B',commit,preview:true},{module:'D5/C',commit:'b'.repeat(40)}
+    ];
+    let calls=0;
+    win.fetch=async()=>{calls++;return {ok:false};};
+    assert.deepEqual([...win.checkedModules()[0]],['D5/A']);
+    assert.equal(calls,0);
+  } finally {dom.window.close();}
+});
+
 test('Ship checks use only running, pinned revisions and non-removed Lean paths',async()=>{
   const feed=live(),repo='the-omega-institute/trureturing',sha='a'.repeat(40);
   const run={repository:repo,status:'in_progress',head_sha:sha};
