@@ -1016,8 +1016,9 @@
     // cloud layers before bloom. Compact star cores keep the topology legible.
     float detail = uGrowthDetail[gi];
     if(uLens[0].w>0. && gi>0) {
-      gl_PointSize *= .65+1.58*focus;
-      vAlpha *= isCloud>.5 ? .035 : .68+1.45*focus;
+      float overview = smoothstep(7.,15.,clip.w);
+      gl_PointSize *= .65+.46*overview+1.22*focus;
+      vAlpha *= isCloud>.5 ? .055 : .68+.49*overview+1.26*focus;
       if (isCloud<.5 && vAlpha>0.) {
         float nearStar = 1.-smoothstep(3.,10.,clip.w);
         gl_PointSize = max(gl_PointSize,(1.+nearStar*3.5)*uDpr);
@@ -3032,7 +3033,7 @@
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
             const orbit=params.surveyOrbit;
-            if(orbit) M4.compose(this.modelMat,0,-1.48,.32,0,0,0,orbit.rx/10.5,.45,orbit.rz/10.5);
+            if(orbit) M4.compose(this.modelMat,0,-.68,.32,.08,0,.105,orbit.rx/9.5,.45,orbit.rz/10.5);
             else M4.compose(this.modelMat, 0, 0, 0, 0, tAnim * 0.018, 0, 1, 1, 1);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
             gl.uniformMatrix4fv(dl.u.uModel, false, this.modelMat);
