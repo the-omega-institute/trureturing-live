@@ -463,6 +463,42 @@
       col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
     }
 
+    if (uShipView && uTheme < .5) {
+      vec2 uv = p + vec2(.5*uNdcShiftX*uAspect,0.);
+      vec2 field = uv + vec2(.095*uYaw,-.10*(uPitch-.56));
+      // Diagonal interstellar dust with a dark filament along the midplane.
+      vec2 band = mat2(.927,-.375,.375,.927) * field;
+      float warp=fbm(band*vec2(4.,9.)+n1);
+      float cloud=fbm(band*vec2(11.,36.)+warp*4.);
+      float d=band.y+.015+.095*(warp-.5);
+      float lane=exp(-abs(d)*7.5)*(.25+1.8*cloud*cloud);
+      float grain=noise(field*400.);
+      float extinction=1.-.76*exp(-abs(d+.045*(cloud-.5))*59.);
+      col+=vec3(.072,.158,.286)*lane*extinction*(.68+.41*grain)*smoothstep(.18,1.14,uAspect);
+      col+=vec3(.26,.124,.045)*lane*smoothstep(.53,.92,cloud)*smoothstep(.02,.34,band.x);
+      for(int i=0;i<2;i++){
+        vec2 grid=(field+float(i)*.06*vec2(uYaw,-uPitch))*(i==0?46.:110.);
+        vec2 cell=floor(grid);
+        float lum=hash(cell+27.);
+        vec2 pos=fract(grid)-.16-.68*vec2(hash(cell),hash(cell+13.));
+        float r=length(pos)/max(.001,fwidth(grid.x));
+        float power=pow(lum,17.)*(.28+.59*lane);
+        col+=mix(vec3(.62,.8,1.),vec3(1.,.82,.61),hash(cell+99.))*power*
+          (exp(-r*r*2.)+.12*exp(-r*.74));
+      }
+      // A grazing atmosphere at the bottom of the panorama.
+      float limb=length(uv-vec2(.24,-1.64)) - 1.316 - .035*(1.-smoothstep(.85,1.12,uAspect));
+      float sun=exp(-abs(uv.x-.27)*5.);
+      float haze=exp(-abs(limb)*31.);
+      float edge=exp(-abs(limb)*305.);
+      vec3 atmosphere=vec3(.072,.26,.51)*haze+vec3(.24,.62,.93)*edge;
+      if(limb<0.) {
+        float relief=fbm(vec2(uv.x*30.,sqrt(-limb)*52.)+warp*4.);
+        col=vec3(.009,.021,.044)+vec3(.045,.14,.245)*relief*relief*exp(limb*10.);
+      }
+      col+=atmosphere*(.27+sun)+vec3(.98,.71,.42)*sun*sun*(edge+.35*haze);
+    }
+
     // Subtle aura strictly behind the crowning Akasha Eye
     vec2 eyeHaloP = p - vec2(0.0, mix(0.24, 0.27, uGalaxyBoost));
     float eyeGlow = exp(-dot(eyeHaloP * vec2(1.75, 2.25), eyeHaloP * vec2(1.75, 2.25)) * 18.0);
@@ -713,7 +749,20 @@
     vec3 col;
     float alpha = uStationAlpha;
 
-    if (vMat > 6.5) {
+    if (vMat > 7.5) {
+      vec3 metal = vMat < 8.5 ? vec3(.48,.58,.68) :
+                   vMat < 9.5 ? vec3(.095,.147,.20) : vec3(.95,.55,.20);
+      col = metal*(vec3(.13,.19,.30) + vec3(.94,.94,.91)*diffKey +
+            vec3(.18,.37,.62)*diffFill + vec3(.81,.57,.28)*diffRim);
+      col += vec3(.48,.86,1.)*(.33*fresnel + pow(max(dot(N,Hkey),0.),26.)*.72);
+      vec2 panel=vec2(vLocalPos.x*8.,vLocalPos.z*24.);
+      float plating=fract(sin(dot(floor(panel),vec2(73.,17.)))*4563.);
+      col*=.78+.3*plating;
+      col*=.72+.28*smoothstep(.0,.095,fract(panel.x));
+      col+=vec3(.14,.43,.65)*exp(-abs(vLocalPos.x+.49)*12.);
+      if(vMat > 10.5) col = vMat < 11.5 ? vec3(.26,1.46,2.) : vec3(2.,1.13,.38);
+      if(uTheme > .5 && uTheme < 1.5) col = vec3(.32,1.,.58)*col.g;
+    } else if (vMat > 6.5) {
       // A pulse follows the arched conduit from its inboard feed to the wing.
       float phase = fract(abs(vLocalPos.x) * .215 - uTime * (.30 + .08 * uRunning));
       float current = pow(1.0 - phase, 7.0);
@@ -2412,6 +2461,68 @@
       out[12] = p[0]; out[13] = p[1]; out[14] = p[2]; out[15] = 1;
     }
 
+    surveyCruiser() {
+      const {Vector3}=StationCurves;
+      const mesh=new MeshBuilder();
+      const white=8,carbon=9,brass=10,ion=11,amber=12;
+      // Octagonal sections along the ship's longitudinal axis.
+      function loft(sections,mat) {
+        let last;
+        for(const [x,y,z,h,w] of sections) {
+          const loop=[[1,.52],[.52,1],[-.55,1],[-1,.55],[-1,-.55],[-.55,-1],[.52,-1],[1,-.52]]
+            .map(([a,b])=>[x,y+h*a,z+w*b]);
+          if(last) for(let i=0;i<8;i++) {
+            const j=(i+1)%8;
+            mesh.addPolygon([last[i],last[j],loop[j],loop[i]],mat);
+          }
+          else mesh.addPolygon(loop.slice().reverse(),mat);
+          last=loop;
+        }
+        mesh.addPolygon(last,mat);
+      }
+      loft([[-.86,0,0,.13,.14],[-.42,0,0,.19,.22],[.3,0,0,.115,.17],[1.16,.01,0,.032,.036]],carbon);
+      loft([[-.33,.11,0,.09,.16],[.09,.13,0,.064,.12],[.86,.061,0,.021,.045]],white);
+      loft([[-.23,.21,0,.044,.065],[-.12,.23,0,.064,.076],[.19,.172,0,.013,.056]],carbon);
+      mesh.addBox(-.085,.263,0,.17,.019,.129,amber);
+      mesh.addBox(1.15,.015,0,.19,.012,.012,brass);
+      for(const s of [-1,1]) {
+        loft([[-.64,-.01,s*.13,.095,.075],[.04,-.006,s*.172,.102,.088],
+          [.56,.013,s*.113,.067,.052],[1.1,.01,s*.05,.03,.024]],white);
+        mesh.addBox(-.05,.02,s*.255,.31,.022,.012,brass);
+        for(let j=0;j<7;j++) mesh.addBox(-.28+j*.064,.081,s*.227,.036,.012,.018,amber);
+        loft([[-.93,.014,s*.61,.024,.033],[-.63,0,s*.43,.038,.22],
+          [-.16,0,s*.31,.046,.19],[.44,0,s*.115,.018,.045]],carbon);
+        loft([[-.81,.048,s*.58,.013,.055],[-.33,.052,s*.385,.014,.132],
+          [.36,.043,s*.142,.012,.032]],white);
+        for(const [offset,x] of [[.23,-.98],[.55,-.89]]) {
+          const z=offset*s;
+          loft([[x,0,z,.067,.069],[x+.17,0,z,.084,.084],[x+.75,0,z,.05,.053],[x+1.03,0,z,.01,.013]],carbon);
+          loft([[x+.18,.025,z,.075,.085],[x+.52,.04,z,.044,.069],[x+.98,.014,z,.014,.017]],white);
+          mesh.addBox(x+.13,0,z,.045,.148,.15,brass);
+          mesh.addBox(x-.003,0,z,.018,.094,.096,ion);
+          mesh.addBox(x+.34,.016,z+s*.08,.246,.014,.01,ion);
+        }
+      }
+      const onRing=(x,r,a)=>new Vector3(x,r*Math.cos(a),r*Math.sin(a)).toArray();
+      function segment(x,r,w,d,a,b,mat) {
+        const rim=t=>[[x-d,r-w],[x+d,r-w],[x+d,r+w],[x-d,r+w]].map(([u,v])=>onRing(u,v,t));
+        const start=rim(a),end=rim(b);
+        for(let i=0;i<4;i++)mesh.addPolygon([start[i],end[i],end[(i+1)%4],start[(i+1)%4]],mat);
+        mesh.addPolygon(start,mat);
+        mesh.addPolygon(end.reverse(),mat);
+      }
+      const step=Math.PI/48;
+      for(let i=0;i<96;i++) {
+        const a=i*step;
+        segment(-.49,.437,.027,.047,a,a+step,carbon);
+        segment(-.49,.399,.008,.03,a,a+step,ion);
+        if(i%8!==0) segment(-.49,.474,.014,.06,a,a+step,i%8===1?brass:white);
+        if(i%4===0) segment(-.54,.439,.014,.005,a,a+.034,amber);
+      }
+      mesh.addBox(-.49,0,0,.07,.87,.046,carbon);
+      return mesh.build(this.gl,45);
+    }
+
     // Rebuild the mothership for the current number of discoverers and docked craft.
     setVesselCrew(crew, docked) {
       const key = crew + ':' + docked;
@@ -2877,7 +2988,10 @@
           };
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
-            drawHull(this.vesselMesh, vessel.alpha, 0.55);
+            if (params.shipView && vessel.target?.module) {
+              this.geo.cruiser ??= this.surveyCruiser();
+              this.drawMesh(this.geo.cruiser,this.modelMat,this.geo.tints.cyan,.6,1,themeIdx,tAnim,0,vessel.alpha);
+            } else drawHull(this.vesselMesh, vessel.alpha, 0.55);
             for (const probe of vessel.probes || []) {
               this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale);
               this.drawMesh(this.geo.probe,this.modelMat,this.geo.tints.cyan,.85,1,themeIdx,tAnim,.32,probe.alpha);

@@ -4001,8 +4001,8 @@ function moduleStation(target,mesh,scale) {
   const star=holoCam.gl.mapSkyPoint(target.x/1000,target.y/1000,target.z/1000,target.cid);
   const {right,up}=galaxyViewBasis(0,SHIP_PITCH), normal=cross3(right,up);
   const t=shipView.clock*.085;
-  const pos=star.map((v,i)=>v*.10+right[i]*Math.sin(t)*.94+up[i]*(.63+.38*Math.cos(t))+normal[i]*1.55);
-  const direction=unit3(star.map((v,i)=>v-pos[i]));
+  const pos=star.map((v,i)=>v*.054+right[i]*Math.sin(t)*.46+up[i]*(.24+.21*Math.cos(t))+normal[i]*2.6);
+  const direction=unit3(right.map((v,i)=>v*.81+up[i]*(.32+.045*Math.cos(t))-normal[i]*.54));
   return {pos,normal,direction,star,bearing:0,anchor:pos};
 }
 
@@ -4052,7 +4052,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
   const frame=tracking && !live && shipFraming(gl,surveyWidth);
   if (live && !state.quiet && !reduced && !holoCam.dragging) shipView.clock+=stepDt;
-  const scale = live ? Math.min(1.2,surveyWidth/650,gl.cssH/620)*.92*shipView.zoom/mesh.stern : tracking ? frame.radius/mesh.stern
+  const scale = live ? Math.min(1.8,surveyWidth/gl.cssH*1.5)*shipView.zoom : tracking ? frame.radius/mesh.stern
     : api.vesselScale(crew) * (state.layer === 'galaxy' ? .46 : 1);
   const still = state.quiet || reduced;
   const pace = api.tempo(crew);
@@ -4110,10 +4110,10 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   const beam = holding ? growthEase(hold / 0.1) * (1 - growthEase((hold - 0.93) / 0.07)) : 0;
   // The honeycomb turns slowly about its heading, the lattice's threefold axis. The lamp is kept
   // on that axis, so it looks straight along the heading at the proposition.
-  const roll = live ? .55+shipView.clock*.035 : still ? 0.5 : nowMs / 5200;
-  const aside = gl.aimPoint([0, 0, 0], dir, roll, scale, [0, mesh.lamp[1], mesh.lamp[2]]);
+  const roll = live ? .18+.09*Math.sin(shipView.clock*.08) : still ? 0.5 : nowMs / 5200;
+  const aside = live ? [0,0,0] : gl.aimPoint([0, 0, 0], dir, roll, scale, [0, mesh.lamp[1], mesh.lamp[2]]);
   for (let i = 0; i < 3; i++) pos[i] -= aside[i];
-  const lamp = gl.aimPoint(pos, dir, roll, scale, mesh.lamp);
+  const lamp = gl.aimPoint(pos, dir, roll, scale, live ? [.1,-.14,.17] : mesh.lamp);
   // Fade out before the hull reaches the right-hand panels.
   const onScreen = gl.project(pos[0], pos[1], pos[2]);
   const clear = onScreen ? clamp01((maxSafeX - 40 - onScreen.x) / 110) : 0;
@@ -4124,7 +4124,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
     anchor:a.anchor && b.anchor && a.anchor.map((v,i)=>v+(b.anchor[i]-v)*e),
     departure: tracking && !holding ? a.pos : null,
     dock: gl.aimPoint(pos, dir, roll, scale, mesh.dock),
-    sky: tracking ? 1 : lean4human.alpha, stern: mesh.stern, holding, hold, beam, still, transit: e,
+    sky: tracking ? 1 : lean4human.alpha, stern: live ? 1.08 : mesh.stern, holding, hold, beam, still, transit: e,
     target: route[holding ? nav.at : nav.to],
     star: holding ? a.star : b.star
   };
@@ -6358,14 +6358,20 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
   const bottom=h-(small?110:157);
   ctx.save();
   ctx.beginPath();ctx.rect(0,0,width,h);ctx.clip();
-  drawSurveyPlane(ctx,width,h,light);
   ctx.font=small?'500 10px system-ui':'500 11.5px system-ui';
   const halo=light?'#fff':'#030910';
   const ship=holoCam.gl.project(...pose.pos);
   if(ship) {
     const r=ship.s*pose.scale*pose.stern+8;
-    guard.push({lx:ship.x-r,ly:ship.y-r,w:r*2,h:r*2});
+    guard.push({lx:ship.x-r,ly:ship.y-r*.58,w:r*2,h:r*1.16});
+    const tip=holoCam.gl.project(...holoCam.gl.aimPoint(pose.pos,pose.dir,pose.roll,pose.scale,[1,0,0]));
+    if(tip) {
+      ctx.beginPath();ctx.rect(0,0,width,h);
+      ctx.ellipse(ship.x,ship.y,r*1.02,r*.5,Math.atan2(tip.y-ship.y,tip.x-ship.x),0,Math.PI*2);
+      ctx.clip('evenodd');
+    }
   }
+  drawSurveyPlane(ctx,width,h,light);
   for(const cl of truthNebula.clusters) {
     const [nx,ny,nz]=cl.center.map(v=>v/1000);
     const [x,y]=project(nx,ny,nz,cl.id);
@@ -10139,6 +10145,32 @@ function drawProbeFleet(gl,ctx,pose,width,time,color) {
   ctx.restore();
 }
 
+function drawIonDrive(gl,ctx,pose,color) {
+  const {pos,dir,roll,scale}=pose;
+  const project=local=>gl.project(...gl.aimPoint(pos,dir,roll,scale,local));
+  const center=gl.project(...pos);
+  for(const z of [-.55,-.23,.23,.55]) {
+    const x=Math.abs(z)>.4?-.90:-.99;
+    const p=project([x,0,z]),q=project([x-.7,0,z]);
+    if(!p||!q||!center||q.s<=center.s)continue;
+    const r=p.s*scale*.049;
+    const len=Math.hypot(q.x-p.x,q.y-p.y)*(.86+.035*Math.sin(shipView.clock*3+z));
+    ctx.save();
+    ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(q.y-p.y,q.x-p.x));
+    ctx.globalCompositeOperation='lighter';
+    ctx.save();
+    ctx.scale(len,r*1.75);
+    const jet=ctx.createRadialGradient(0,0,0,0,0,1);
+    jet.addColorStop(0,'#cefaff');jet.addColorStop(.22,color+'a0');
+    jet.addColorStop(.55,'#2696ff48');jet.addColorStop(1,'#2780ff00');
+    ctx.fillStyle=jet;ctx.fillRect(0,-1,1,2);
+    ctx.restore();
+    ctx.shadowBlur=r*1.6;ctx.shadowColor=color;
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(0,0,r*.68,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   const {target,holding,hold}=pose;
   const light=themeIdx===2;
@@ -10164,6 +10196,7 @@ function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   }
   write('#survey-crew',L('航迹示意','Illustrative routes'));
   drawProbeFleet(gl,ctx,pose,width,time,color);
+  if(!light) drawIonDrive(gl,ctx,pose,color);
   if (!holding) { drawSurveyWake(ctx,gl,pose,color); return; }
   const live=lean4human.survey.live;
   const small=width<680;
@@ -10177,11 +10210,12 @@ function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   ctx.shadowColor=color;
   ctx.shadowBlur=7;
   ctx.strokeStyle=color;
-  ctx.lineWidth=1.4;
-  ctx.globalAlpha=.72+.24*pose.beam;
+  ctx.lineWidth=1.2;
+  ctx.globalAlpha=.82;
+  const signal=ctx.createLinearGradient(lamp.x,lamp.y,p.x,p.y);
+  signal.addColorStop(0,color+'00');signal.addColorStop(.42,color+'00');signal.addColorStop(1,color);
+  ctx.strokeStyle=signal;
   ctx.beginPath();ctx.moveTo(lamp.x,lamp.y);ctx.lineTo(p.x,p.y);ctx.stroke();
-  ctx.fillStyle=color;
-  ctx.beginPath();ctx.arc(lamp.x,lamp.y,3,0,2*Math.PI);ctx.fill();
   ctx.strokeStyle=ctx.shadowColor=ctx.fillStyle=gold;
   const flash=live.route.length>1 && !pose.still ? Math.exp(-hold*7) : 0;
   ctx.beginPath();ctx.arc(p.x,p.y,4+flash*6,0,Math.PI*2);ctx.fill();
