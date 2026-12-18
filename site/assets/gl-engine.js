@@ -3022,14 +3022,16 @@
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
           // Sacred counter-rotating 3D Astrolabe Meridian Rings framing the orbital galaxy plane
-          if (!params.shipView && !galaxyFocused && this.geo.celestialRings && this.geo.celestialRings.count > 0) {
+          if ((params.surveyOrbit || (!params.shipView && !galaxyFocused)) && this.geo.celestialRings?.count) {
             if (!isLight) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
-            M4.compose(this.modelMat, 0, 0, 0, 0, tAnim * 0.018, 0, 1, 1, 1);
+            const orbit=params.surveyOrbit;
+            if(orbit) M4.compose(this.modelMat,0,-1.48,.32,0,0,0,orbit.rx/10.5,.45,orbit.rz/10.5);
+            else M4.compose(this.modelMat, 0, 0, 0, 0, tAnim * 0.018, 0, 1, 1, 1);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
             gl.uniformMatrix4fv(dl.u.uModel, false, this.modelMat);
-            gl.uniform1f(dl.u.uAlphaMul, ringVis * (isLight ? 0.36 : (0.76 - galaxyBoost * 0.24)));
+            gl.uniform1f(dl.u.uAlphaMul, ringVis * (isLight ? 0.36 : orbit ? .96 : (0.76 - galaxyBoost * 0.24)));
             gl.uniform1f(dl.u.uGenesisCut, 1.05);
             gl.uniform1f(dl.u.uGalaxyBoost, 0.0);
             gl.uniform1f(dl.u.uTheme, themeIdx);
