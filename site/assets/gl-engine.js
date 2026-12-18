@@ -463,42 +463,6 @@
       col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
     }
 
-    if (uShipView && uTheme < .5) {
-      vec2 uv = p + vec2(.5*uNdcShiftX*uAspect,0.);
-      vec2 field = uv + vec2(.095*uYaw,-.10*(uPitch-.56));
-      // Diagonal interstellar dust with a dark filament along the midplane.
-      vec2 band = mat2(.927,-.375,.375,.927) * field;
-      float warp=fbm(band*vec2(4.,9.)+n1);
-      float cloud=fbm(band*vec2(11.,36.)+warp*4.);
-      float d=band.y+.015+.095*(warp-.5);
-      float lane=exp(-abs(d)*7.5)*(.25+1.8*cloud*cloud);
-      float grain=noise(field*400.);
-      float extinction=1.-.76*exp(-abs(d+.045*(cloud-.5))*59.);
-      col+=vec3(.072,.158,.286)*lane*extinction*(.68+.41*grain)*smoothstep(.18,1.14,uAspect);
-      col+=vec3(.26,.124,.045)*lane*smoothstep(.53,.92,cloud)*smoothstep(.02,.34,band.x);
-      for(int i=0;i<2;i++){
-        vec2 grid=(field+float(i)*.06*vec2(uYaw,-uPitch))*(i==0?46.:110.);
-        vec2 cell=floor(grid);
-        float lum=hash(cell+27.);
-        vec2 pos=fract(grid)-.16-.68*vec2(hash(cell),hash(cell+13.));
-        float r=length(pos)/max(.001,fwidth(grid.x));
-        float power=pow(lum,17.)*(.28+.59*lane);
-        col+=mix(vec3(.62,.8,1.),vec3(1.,.82,.61),hash(cell+99.))*power*
-          (exp(-r*r*2.)+.12*exp(-r*.74));
-      }
-      // A grazing atmosphere at the bottom of the panorama.
-      float limb=length(uv-vec2(.24,-1.64)) - 1.316 - .035*(1.-smoothstep(.85,1.12,uAspect));
-      float sun=exp(-abs(uv.x-.27)*5.);
-      float haze=exp(-abs(limb)*31.);
-      float edge=exp(-abs(limb)*305.);
-      vec3 atmosphere=vec3(.072,.26,.51)*haze+vec3(.24,.62,.93)*edge;
-      if(limb<0.) {
-        float relief=fbm(vec2(uv.x*30.,sqrt(-limb)*52.)+warp*4.);
-        col=vec3(.009,.021,.044)+vec3(.045,.14,.245)*relief*relief*exp(limb*10.);
-      }
-      col+=atmosphere*(.27+sun)+vec3(.98,.71,.42)*sun*sun*(edge+.35*haze);
-    }
-
     // Subtle aura strictly behind the crowning Akasha Eye
     vec2 eyeHaloP = p - vec2(0.0, mix(0.24, 0.27, uGalaxyBoost));
     float eyeGlow = exp(-dot(eyeHaloP * vec2(1.75, 2.25), eyeHaloP * vec2(1.75, 2.25)) * 18.0);
@@ -749,20 +713,7 @@
     vec3 col;
     float alpha = uStationAlpha;
 
-    if (vMat > 7.5) {
-      vec3 metal = vMat < 8.5 ? vec3(.48,.58,.68) :
-                   vMat < 9.5 ? vec3(.095,.147,.20) : vec3(.95,.55,.20);
-      col = metal*(vec3(.13,.19,.30) + vec3(.94,.94,.91)*diffKey +
-            vec3(.18,.37,.62)*diffFill + vec3(.81,.57,.28)*diffRim);
-      col += vec3(.48,.86,1.)*(.33*fresnel + pow(max(dot(N,Hkey),0.),26.)*.72);
-      vec2 panel=vec2(vLocalPos.x*8.,vLocalPos.z*24.);
-      float plating=fract(sin(dot(floor(panel),vec2(73.,17.)))*4563.);
-      col*=.78+.3*plating;
-      col*=.72+.28*smoothstep(.0,.095,fract(panel.x));
-      col+=vec3(.14,.43,.65)*exp(-abs(vLocalPos.x+.49)*12.);
-      if(vMat > 10.5) col = vMat < 11.5 ? vec3(.26,1.46,2.) : vec3(2.,1.13,.38);
-      if(uTheme > .5 && uTheme < 1.5) col = vec3(.32,1.,.58)*col.g;
-    } else if (vMat > 6.5) {
+    if (vMat > 6.5) {
       // A pulse follows the arched conduit from its inboard feed to the wing.
       float phase = fract(abs(vLocalPos.x) * .215 - uTime * (.30 + .08 * uRunning));
       float current = pow(1.0 - phase, 7.0);
@@ -968,6 +919,17 @@
     fragColor = vec4(uAccent * (0.95 + 0.35 * edge), a);
   }`;
 
+  // Same radial expansion for nodes and both ends of every dependency.
+  const SURVEY_LENS = `
+    uniform vec4 uLens[9];
+    float surveyLens(inout vec3 p,int slot) {
+      vec4 lens=uLens[slot];
+      if(slot==0 || lens.w<=0.) return 0.;
+      vec3 delta=p-lens.xyz;
+      float k=1./(1.+length(delta)/lens.w);
+      p+=delta*(4.*k);
+      return k;
+    }`;
   const STAR_VS = `#version 300 es
   precision highp float;
   layout(location=0) in vec3 aPos;
@@ -992,6 +954,7 @@
   uniform float uGrowthDetail[9];
   uniform float uDensityDiameter;
   uniform float uSurveyDepth;
+  ${SURVEY_LENS}
   out vec3 vCol;
   out float vAlpha;
   out float vKind;
@@ -1002,6 +965,7 @@
     vec4 g = uGather[gi];
     // Use the same world transform as the edge endpoints and CPU hit projections.
     vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
+    float focus=surveyLens(wp,gi);
     vec4 clip = uViewProj * vec4(wp, 1.0);
     gl_Position = clip;
     float perspective = uSurveyDepth > 0. ? clamp(pow(uSurveyDepth/max(.35,clip.w),1.45),.36,1.95) : 1.;
@@ -1051,6 +1015,10 @@
     // For the magnified galaxy, separate the stars by reducing their diffuse
     // cloud layers before bloom. Compact star cores keep the topology legible.
     float detail = uGrowthDetail[gi];
+    if(uLens[0].w>0. && gi>0) {
+      gl_PointSize *= .65+1.58*focus;
+      vAlpha *= isCloud>.5 ? .035 : .68+1.45*focus;
+    }
     vAlpha *= mix(1.0, isCloud > 0.5 ? 0.055 : (isLantern > 0.5 ? 0.38 : 0.80), detail);
     gl_PointSize *= mix(1.0, isCloud > 0.5 ? 0.85 : 0.79, detail);
     if (uSurveyDepth > 0.) {
@@ -1166,12 +1134,14 @@
   uniform vec3 uGatherPivot[9];
   uniform mat3 uGatherBasis[9];
   uniform float uGatherAlpha[9];
+  ${SURVEY_LENS}
   out vec3 vCol;
   out float vAlpha;
   void main() {
     int gi = clamp(int(aSlot + 0.5), 0, 8);
     vec4 g = uGather[gi];
     vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
+    surveyLens(wp,gi);
     gl_Position = uViewProj * uModel * vec4(wp, 1.0);
     float genMask = aGen < 0.0 ? 1.0 : smoothstep(aGen - 0.03, aGen + 0.06, uGenesisCut);
     float edgeBoost = aGen < 0.0 ? 1.0 : mix(1.0, 1.38, uGalaxyBoost);
@@ -1546,24 +1516,9 @@
         berths: model.berths.length ? solid(model.berths, 48) : null
       });
       g.tower = hullMeshes(Lean4HumanFrontier.tower());
-      g.craft = hullMeshes(Lean4HumanFrontier.craft());
-      // The survey probes share one faceted delta-wing mesh, nose along +X.
-      const probe = new MeshBuilder();
-      probe.addOctahedron(.12,0,0,1.17,.26,.29,2,0);
-      probe.addOctahedron(.16,.17,0,.53,.17,.19,4,0);
-      for (const s of [-1,1]) {
-        const nose=[1.12,0,0], tip=[-.93,.19,s*1.02], aft=[-.48,0,s*.15];
-        const ridge=[-.14,.19,s*.28];
-        const panel=(pts,mat)=>probe.addPolygon(s>0 ? pts : pts.reverse(),mat);
-        panel([nose,ridge,tip],5);
-        panel([tip,ridge,aft],2);
-        panel([aft,ridge,nose],1);
-        panel([nose,tip,aft],2);
-        probe.addBox(-.52,.04,s*.32,.68,.18,.18,2);
-        probe.addBox(-.88,.04,s*.32,.09,.14,.14,3);
-        probe.addBox(-.82,.17,s*.92,.16,.07,.10,4);
-      }
-      g.probe=probe.build(gl,41);
+      const cell=Lean4HumanFrontier.craft();
+      g.craft = hullMeshes(cell);
+      g.cellRadius=cell.stern;
       g.hullMeshes = hullMeshes;
     }
 
@@ -1988,6 +1943,7 @@
       this.gatherPivot = new Float32Array(27);
       this.gatherBasis = new Float32Array(81);
       this.gatherAlpha = new Float32Array(9);
+      this.surveyLens = new Float32Array(36);
       this.growthDetail = new Float32Array(9);
       this.setGather([]);
     }
@@ -1998,6 +1954,7 @@
       this.gatherPivot.fill(0);
       this.gatherBasis.fill(0);
       this.gatherAlpha.fill(1);
+      this.surveyLens.fill(0);
       for (let i = 0; i < 9; i++) {
         this.gatherVec[i * 4 + 3] = 1;
         for (let j=0;j<3;j++) this.gatherBasis[i*9+j*4] = 1;
@@ -2010,6 +1967,10 @@
         if (e.basis) this.gatherBasis.set(e.basis,slot*9);
         else if (e.stretch) for (let j=0;j<3;j++) this.gatherBasis[slot*9+j*4] = e.stretch[j];
         this.gatherAlpha[slot] = e.alpha;
+        if(e.lens) {
+          this.surveyLens.set(e.lens,slot*4);
+          this.surveyLens[3]=1;
+        }
       }
     }
 
@@ -2018,7 +1979,11 @@
       if (!(slot >= 1 && slot <= 8)) return p;
       const g = this.gatherVec, q = this.gatherPivot, m = this.gatherBasis, o = slot * 4, b = slot * 3, k = slot * 9;
       const x=p[0]-q[b], y=p[1]-q[b+1], z=p[2]-q[b+2];
-      return [0,1,2].map(i=>q[b+i]+(m[k+i]*x+m[k+3+i]*y+m[k+6+i]*z)*g[o+3]+g[o+i]);
+      const point=[0,1,2].map(i=>q[b+i]+(m[k+i]*x+m[k+3+i]*y+m[k+6+i]*z)*g[o+3]+g[o+i]);
+      const lens=this.surveyLens;
+      if(!lens[o+3])return point;
+      const d=Math.hypot(point[0]-lens[o],point[1]-lens[o+1],point[2]-lens[o+2]);
+      return point.map((v,i)=>v+(v-lens[o+i])*4/(1+d/lens[o+3]));
     }
 
     bindGather(prog) {
@@ -2027,6 +1992,7 @@
       gl.uniform3fv(prog.u.uGatherPivot, this.gatherPivot);
       gl.uniformMatrix3fv(prog.u.uGatherBasis, false, this.gatherBasis);
       gl.uniform1fv(prog.u.uGatherAlpha, this.gatherAlpha);
+      gl.uniform4fv(prog.u.uLens, this.surveyLens);
       if (prog === this.starProg) gl.uniform1fv(prog.u.uGrowthDetail, this.growthDetail);
     }
 
@@ -2461,68 +2427,6 @@
       out[12] = p[0]; out[13] = p[1]; out[14] = p[2]; out[15] = 1;
     }
 
-    surveyCruiser() {
-      const {Vector3}=StationCurves;
-      const mesh=new MeshBuilder();
-      const white=8,carbon=9,brass=10,ion=11,amber=12;
-      // Octagonal sections along the ship's longitudinal axis.
-      function loft(sections,mat) {
-        let last;
-        for(const [x,y,z,h,w] of sections) {
-          const loop=[[1,.52],[.52,1],[-.55,1],[-1,.55],[-1,-.55],[-.55,-1],[.52,-1],[1,-.52]]
-            .map(([a,b])=>[x,y+h*a,z+w*b]);
-          if(last) for(let i=0;i<8;i++) {
-            const j=(i+1)%8;
-            mesh.addPolygon([last[i],last[j],loop[j],loop[i]],mat);
-          }
-          else mesh.addPolygon(loop.slice().reverse(),mat);
-          last=loop;
-        }
-        mesh.addPolygon(last,mat);
-      }
-      loft([[-.86,0,0,.13,.14],[-.42,0,0,.19,.22],[.3,0,0,.115,.17],[1.16,.01,0,.032,.036]],carbon);
-      loft([[-.33,.11,0,.09,.16],[.09,.13,0,.064,.12],[.86,.061,0,.021,.045]],white);
-      loft([[-.23,.21,0,.044,.065],[-.12,.23,0,.064,.076],[.19,.172,0,.013,.056]],carbon);
-      mesh.addBox(-.085,.263,0,.17,.019,.129,amber);
-      mesh.addBox(1.15,.015,0,.19,.012,.012,brass);
-      for(const s of [-1,1]) {
-        loft([[-.64,-.01,s*.13,.095,.075],[.04,-.006,s*.172,.102,.088],
-          [.56,.013,s*.113,.067,.052],[1.1,.01,s*.05,.03,.024]],white);
-        mesh.addBox(-.05,.02,s*.255,.31,.022,.012,brass);
-        for(let j=0;j<7;j++) mesh.addBox(-.28+j*.064,.081,s*.227,.036,.012,.018,amber);
-        loft([[-.93,.014,s*.61,.024,.033],[-.63,0,s*.43,.038,.22],
-          [-.16,0,s*.31,.046,.19],[.44,0,s*.115,.018,.045]],carbon);
-        loft([[-.81,.048,s*.58,.013,.055],[-.33,.052,s*.385,.014,.132],
-          [.36,.043,s*.142,.012,.032]],white);
-        for(const [offset,x] of [[.23,-.98],[.55,-.89]]) {
-          const z=offset*s;
-          loft([[x,0,z,.067,.069],[x+.17,0,z,.084,.084],[x+.75,0,z,.05,.053],[x+1.03,0,z,.01,.013]],carbon);
-          loft([[x+.18,.025,z,.075,.085],[x+.52,.04,z,.044,.069],[x+.98,.014,z,.014,.017]],white);
-          mesh.addBox(x+.13,0,z,.045,.148,.15,brass);
-          mesh.addBox(x-.003,0,z,.018,.094,.096,ion);
-          mesh.addBox(x+.34,.016,z+s*.08,.246,.014,.01,ion);
-        }
-      }
-      const onRing=(x,r,a)=>new Vector3(x,r*Math.cos(a),r*Math.sin(a)).toArray();
-      function segment(x,r,w,d,a,b,mat) {
-        const rim=t=>[[x-d,r-w],[x+d,r-w],[x+d,r+w],[x-d,r+w]].map(([u,v])=>onRing(u,v,t));
-        const start=rim(a),end=rim(b);
-        for(let i=0;i<4;i++)mesh.addPolygon([start[i],end[i],end[(i+1)%4],start[(i+1)%4]],mat);
-        mesh.addPolygon(start,mat);
-        mesh.addPolygon(end.reverse(),mat);
-      }
-      const step=Math.PI/48;
-      for(let i=0;i<96;i++) {
-        const a=i*step;
-        segment(-.49,.437,.027,.047,a,a+step,carbon);
-        segment(-.49,.399,.008,.03,a,a+step,ion);
-        if(i%8!==0) segment(-.49,.474,.014,.06,a,a+step,i%8===1?brass:white);
-        if(i%4===0) segment(-.54,.439,.014,.005,a,a+.034,amber);
-      }
-      mesh.addBox(-.49,0,0,.07,.87,.046,carbon);
-      return mesh.build(this.gl,45);
-    }
-
     // Rebuild the mothership for the current number of discoverers and docked craft.
     setVesselCrew(crew, docked) {
       const key = crew + ':' + docked;
@@ -2689,7 +2593,7 @@
       // Borrow the bloom target before the sky pass. The reduced viewport caps
       // fill cost regardless of display DPI. The sky sits behind all solid meshes.
       let densityW = 0, densityH = 0;
-      if (params.shipView && this.geo.starCount && ringVis > .04 && !isLight) {
+      if (params.shipView && !vessel?.target?.module && this.geo.starCount && ringVis > .04 && !isLight) {
         const scale = Math.min(.25, (this.detailLevel ? 320 : 210) / this.fboH, 560 / this.fboW);
         densityW = Math.max(1, Math.round(this.fboW * scale));
         densityH = Math.max(1, Math.round(this.fboH * scale));
@@ -2988,13 +2892,10 @@
           };
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
-            if (params.shipView && vessel.target?.module) {
-              this.geo.cruiser ??= this.surveyCruiser();
-              this.drawMesh(this.geo.cruiser,this.modelMat,this.geo.tints.cyan,.6,1,themeIdx,tAnim,0,vessel.alpha);
-            } else drawHull(this.vesselMesh, vessel.alpha, 0.55);
+            drawHull(this.vesselMesh, vessel.alpha, 0.55);
             for (const probe of vessel.probes || []) {
-              this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale);
-              this.drawMesh(this.geo.probe,this.modelMat,this.geo.tints.cyan,.85,1,themeIdx,tAnim,.32,probe.alpha);
+              this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale/this.geo.cellRadius);
+              drawHull(this.geo.craft,probe.alpha,probe.active?.9:.18);
             }
           }
           for (const c of craft) {
