@@ -5902,11 +5902,16 @@ function updateGalaxyBackBar() {
   if (!inGalaxy) return;
   const inNode = Boolean(galaxyDetail.selectedKey || galaxyDetail.selectedNode);
   const ship = state.layer === 'ship';
+  const deeper=ship && shipView.history.length>0;
+  const details=$('#ship-node-btn');
+  details.hidden=!ship || !shipView.focus || shipView.focus.kind==='field' || inNode;
+  details.textContent=L('查看节点','Node details');
   backBtn.textContent = inNode ? tr('back_galaxy', '← 返回星系')
+    : deeper ? L('← 上一级','← Back')
     : ship ? L('← 返回飞船', '← Back to Ship') : tr('back_panorama', '← 返回全景');
   if (homeBtn) {
     homeBtn.textContent = ship ? L('返回飞船', 'Back to Ship') : tr('home_panorama', '返回全景');
-    homeBtn.hidden = !inNode;
+    homeBtn.hidden = !inNode && !deeper;
   }
 }
 
@@ -6489,14 +6494,19 @@ function directSurveyImports(node) {
   });
 }
 
+function shipNodeWorld(gl,node) {
+  if(node.kind==='import')return node.world;
+  return gl.mapSkyPoint(node.nx,node.ny,node.nz,node.cid);
+}
+
 // Local references only. The sampled atlas and its graph indices remain unchanged.
 function drawSurveyImports(ctx,source,imports,width,height,ink) {
   if(!source || !imports?.size)return [];
   const compact=width<680,refs=[],gl=holoCam.gl;
   const {Vector3,CatmullRomCurve3}=StationCurves;
-  const center=new Vector3(...gl.mapSkyPoint(source.nx,source.ny,source.nz,source.cid));
+  const center=new Vector3(...shipNodeWorld(gl,source));
   const paths=[...imports].slice(0,8);
-  const size=Math.min(1.73,1.6*width/height);
+  const size=Math.min(1.73,1.6*width/height)*(source.branchScale || 1);
   const project=v=>gl.project(...v.toArray());
   ctx.save();
   for(const [i,module] of paths.entries()) {
@@ -6505,7 +6515,8 @@ function drawSurveyImports(ctx,source,imports,width,height,ink) {
     const end=center.clone().addScaledVector(ray,size*(1+.14*Math.sin(i*2.4)));
     const p=project(end);
     if(!p || p.x<12||p.x>width-12||p.y<64||p.y>height-65)continue;
-    const q={kind:'import',module,from:source.module,commit:source.commit,cid:source.cid,...p};
+    const q={kind:'import',module,from:source.module,commit:source.commit,cid:source.cid,
+      world:end.toArray(),branchScale:Math.min(1,shipView.zoom/.36)*.56,...p};
     refs.push(q);
     const mid=center.clone().lerp(end,.52).add(new Vector3(-ray.z,.35,ray.x).multiplyScalar(.29*size));
     const curve=new CatmullRomCurve3([center,mid,end]);
@@ -6705,7 +6716,19 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
   const flight=all && holoCam.vesselPose?.target?.module;
   const active=flight && shipView.focus;
   const focusNode=active?.kind==='field'?shipView.sites.get(active.cid):active;
-  const origin=selPick?.kind==='new'?selPick:freshByModule.get(focusNode?.module);
+  const refFocus=focusNode?.kind==='import';
+  const origin=refFocus ? {...focusNode,...holoCam.gl.project(...focusNode.world)}
+    : selPick?.kind==='new'?selPick:freshByModule.get(focusNode?.module);
+  if(refFocus) {
+    picks.push(origin);
+    ctx.save();
+    ctx.fillStyle=isLight?'#006885':'#87eaff';
+    ctx.strokeStyle=ctx.shadowColor=ctx.fillStyle;
+    ctx.shadowBlur=9;
+    ctx.beginPath();ctx.arc(origin.x,origin.y,4,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(origin.x,origin.y,12,0,Math.PI*2);ctx.stroke();
+    ctx.restore();
+  }
   const refs=flight && origin && drawSurveyImports(ctx,origin,directSurveyImports(origin),shipView.w,h,
     isLight?[14,84,108]:[137,222,244]);
   if(refs?.length)picks.push(...refs);
@@ -6756,7 +6779,7 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
     if(refs?.length)refs.forEach(p=>add(p,'check'));
     if(!shipView.focus && w>=680) for(const site of shipView.sites.values())
       if(!site.checking && site.kind==='new')add(freshByModule.get(site.module),'new');
-    if(shipView.focus && !refs?.length && !focusStar){
+    if(shipView.focus && !refs?.length && !focusStar && !refFocus){
       fresh.filter(p=>p.cid===shipView.focus.cid).slice(0,4).forEach(p=>add(p,'new'));
       picks.filter(p=>p.kind==='star'&&p.cid===shipView.focus.cid).sort((a,b)=>b.weight-a.weight).slice(0,4).forEach(p=>add(p,'hub'));
     }
@@ -10010,7 +10033,8 @@ function drawSurveyRoute(gl, ctx, survey, current, width, h, time, themeIdx, pos
 }
 
 // Keep the observer's orbit relative to the moving research field.
-const shipView = {yaw:0,pitch:0,zoom:1,clock:0,focus:null,labels:[]};
+const SHIP_MIN_ZOOM=.075;
+const shipView = {yaw:0,pitch:0,zoom:1,clock:0,focus:null,labels:[],history:[]};
 function followingShip() {
   return state.layer === 'ship' && !state.focused && !galaxyCameraFocus();
 }
@@ -10034,7 +10058,7 @@ function pauseSurveyClock(nav, now, paused) {
 }
 function resetShipView(animate=false) {
   shipView.transition=animate ? startShipMove() : null;
-  Object.assign(shipView,{yaw:0,pitch:0,zoom:1,focus:null,labels:[]});
+  Object.assign(shipView,{yaw:0,pitch:0,zoom:1,focus:null,labels:[],history:[]});
   if(!animate)shipView.camera=null;
   updateGalaxyBackBar();
 }
@@ -10042,19 +10066,35 @@ function startShipMove() {
   if(!shipView.camera || state.quiet || reduced)return null;
   return {from:shipView.camera,started:performance.now()};
 }
+function stepBackShip() {
+  const previous=shipView.history.pop();
+  if(!previous)return resetShipView(true);
+  shipView.transition=startShipMove();
+  Object.assign(shipView,previous);
+  updateGalaxyBackBar();
+}
 function focusShip(node) {
+  const {focus,zoom,yaw,pitch}=shipView;
+  if(focus && zoom<=SHIP_MIN_ZOOM && focus.kind===node.kind &&
+    (node.kind==='field'?focus.cid===node.cid:galaxyNodeKey(focus)===galaxyNodeKey(node))) {
+    if(node.kind!=='field')openGalaxyNode(node);
+    return;
+  }
   closeGalaxyNodeCard();
   closeVesselCard();
+  if(focus)shipView.history.push({focus,zoom,yaw,pitch});
   shipView.transition=startShipMove();
   shipView.focus=node;
-  shipView.zoom=node.kind==='field'?.49:.36;
+  const initial=node.kind==='field'?.49:.36;
+  shipView.zoom=Math.max(SHIP_MIN_ZOOM,Math.min(initial,zoom*.56));
   updateGalaxyBackBar();
 }
 function zoomShip(factor,point) {
   shipView.transition=null;
   if(!shipView.focus && factor<1 && point)
     shipView.focus=pickGalaxyNode(galaxyDetail.picks,point.x,point.y,48);
-  shipView.zoom=Math.max(.2,Math.min(1.42,shipView.zoom*factor));
+  shipView.zoom=Math.max(lean4human.survey?.follow?SHIP_MIN_ZOOM:.2,Math.min(1.42,shipView.zoom*factor));
+  while(shipView.history.length && shipView.zoom>=shipView.history.at(-1).zoom)shipView.history.pop();
   if(shipView.zoom>=1)shipView.focus=null;
   updateGalaxyBackBar();
 }
@@ -10118,7 +10158,7 @@ function shipFraming(gl,width) {
 function followVesselCamera(gl, pose, width, w) {
   if (pose.target.module) {
     const {focus,zoom}=shipView;
-    const at=focus?gl.mapSkyPoint(focus.nx,focus.ny,focus.nz,focus.cid):[0,0,0];
+    const at=focus?shipNodeWorld(gl,focus):[0,0,0];
     const k=clamp01((1-zoom)/.51);
     const drift=pose.still || focus ? 0 : Math.sin(shipView.clock*.105)*.054;
     const target=[shipView.yaw+drift,SHIP_PITCH+shipView.pitch+.13*k,SHIP_RANGE*zoom,...at.map(v=>v*k)];
@@ -12539,6 +12579,11 @@ if (boardEl) {
     const x=e.clientX-rect.left, y=e.clientY-rect.top;
     const ship=followingShip();
     if (ship && holoCam.vesselPose?.target.module) {
+      const centered=shipView.focus && galaxyDetail.picks.find(p=>
+        galaxyNodeKey(p)===galaxyNodeKey(shipView.focus) && Math.hypot(x-p.x,y-p.y)<8);
+      if(centered)return {node:centered};
+      const ref=galaxyDetail.picks.find(p=>p.kind==='import' && Math.hypot(p.x-x,p.y-y)<13);
+      if(ref)return {node:ref};
       const field=shipView.labels.find(r=>x>=r.lx && x<=r.lx+r.w && y>=r.ly && y<=r.ly+r.h);
       if (field) return {field};
     }
@@ -12556,10 +12601,6 @@ if (boardEl) {
     const label=galaxyDetail.picks.length && galaxyDetail.labelRects?.find(r=>
       x>=r.lx && x<=r.lx+r.w && y>=r.ly && y<=r.ly+r.h);
     if (label?.node) return {node:label.node};
-    if(ship && shipView.focus) {
-      const ref=galaxyDetail.picks.find(p=>p.kind==='import' && Math.hypot(p.x-x,p.y-y)<13);
-      if(ref)return {node:ref};
-    }
     const lit=litHitAt(x,y);
     const node=pickGalaxyNode(galaxyDetail.picks,x,y,ship && e.pointerType!=='touch' ? 9 : GALAXY_NODE_PICK_PX);
     const lantern=inGalaxyView() ? hitLanternAt(e.clientX,e.clientY) : null;
@@ -12762,6 +12803,8 @@ if (boardEl) {
     endBoardGesture(e.pointerId);
     if (point.moved || outsideTap(point, e) || state.focused || e.target !== $('#holo-3d')) return;
     const {lit,node,lantern,vessel,probe,field}=detailHit(e);
+    if(followingShip() && holoCam.vesselPose?.target.module)
+      shipView.lastPointTap=Boolean(node || probe || field || vessel);
     if (field) return focusShip(field.node);
     if (probe) {
       if(probe.node) focusShip(probe.node);
@@ -12774,7 +12817,7 @@ if (boardEl) {
     }
     if (!vessel && (galaxyDetail.picks.length || followingShip())) {
       if (node) {
-        if (followingShip() && holoCam.vesselPose?.target.module && !shipView.focus && !e.shiftKey) return focusShip(node);
+        if (followingShip() && holoCam.vesselPose?.target.module && !e.shiftKey) return focusShip(node);
         openGalaxyNode(node, Boolean(e.shiftKey));
         return;
       }
@@ -12853,6 +12896,8 @@ if (boardEl) {
   boardEl.addEventListener('dblclick', e => {
     if (state.focused || boardControl(e)) return;
     if (followingShip()) {
+      const hit=detailHit(e);
+      if(shipView.lastPointTap || hit.node || hit.field || hit.probe || hit.vessel)return;
       closeGalaxyNodeCard();
       closeVesselCard();
       resetShipView(true);
@@ -12926,9 +12971,15 @@ if (boardEl) {
   }, { passive: false });
 }
 
+$('#ship-node-btn').addEventListener('click',()=>{
+  const focus=shipView.focus;
+  if(!focus || focus.kind==='field')return;
+  const node=galaxyDetail.picks.find(p=>galaxyNodeKey(p)===galaxyNodeKey(focus));
+  if(node)openGalaxyNode(node);
+});
 $('#galaxy-back-btn')?.addEventListener('click', () => {
   if (galaxyDetail.selectedKey || galaxyDetail.selectedNode || galaxyDetail.selectedConjectureId) closeGalaxyNodeCard();
-  else if (followingShip() && shipView.focus) resetShipView(true);
+  else if (followingShip() && shipView.focus) stepBackShip();
   else exitGalaxyMainView(performance.now());
 });
 $('#galaxy-home-btn')?.addEventListener('click', () => {
@@ -14550,7 +14601,7 @@ document.addEventListener('keydown', event => {
       return;
     }
     if (followingShip() && (shipView.focus || shipView.zoom!==1 || shipView.yaw || shipView.pitch)) {
-      resetShipView(true);
+      stepBackShip();
       return;
     }
     if ($('#telemetry-dock')?.classList.contains('is-open')) closeDockDrawer();

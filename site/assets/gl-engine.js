@@ -1018,6 +1018,11 @@
     if(uLens[0].w>0. && gi>0) {
       gl_PointSize *= .65+1.58*focus;
       vAlpha *= isCloud>.5 ? .035 : .68+1.45*focus;
+      if (isCloud<.5 && vAlpha>0.) {
+        float nearStar = 1.-smoothstep(3.,10.,clip.w);
+        gl_PointSize = max(gl_PointSize,(1.+nearStar*3.5)*uDpr);
+        vAlpha = max(vAlpha, .68*nearStar*uGatherAlpha[gi]);
+      }
     }
     vAlpha *= mix(1.0, isCloud > 0.5 ? 0.055 : (isLantern > 0.5 ? 0.38 : 0.80), detail);
     gl_PointSize *= mix(1.0, isCloud > 0.5 ? 0.85 : 0.79, detail);

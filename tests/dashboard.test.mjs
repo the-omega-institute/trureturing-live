@@ -1716,6 +1716,30 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
+test('Ship clicks zoom progressively and Back restores the previous node and scale', async () => {
+  const {dom,win,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    const v=scene.shipView, a={kind:'star',cid:2,idx:1}, b={kind:'star',cid:2,idx:2};
+    win.focusShip(a);
+    const first=v.zoom;
+    win.focusShip(a);
+    assert.ok(v.zoom<first);
+    const second=v.zoom;
+    win.focusShip(b);
+    assert.ok(v.zoom<second);
+    assert.equal(v.focus,b);
+    win.stepBackShip();
+    assert.equal(v.focus,a);
+    assert.equal(v.zoom,second);
+    win.stepBackShip();
+    assert.equal(v.zoom,first);
+    win.stepBackShip();
+    assert.equal(v.zoom,1);
+    assert.equal(v.focus,null);
+  } finally {dom.window.close();}
+});
+
 test('Ship focus resets on zoom out and on re-entry', async () => {
   const {dom,win,scene}=await boot();
   try {
