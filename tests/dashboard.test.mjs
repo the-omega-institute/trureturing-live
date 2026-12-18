@@ -1716,6 +1716,46 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
+test('Ship focus resets on zoom out and on re-entry', async () => {
+  const {dom,win,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    const node={kind:'field',cid:2};
+    win.focusShip(node);
+    assert.equal(scene.shipView.focus,node);
+    assert.ok(scene.shipView.zoom<1);
+    win.zoomShip(3);
+    assert.equal(scene.shipView.focus,null);
+    win.focusShip(node);
+    win.applyLayer('station');
+    win.applyLayer('ship');
+    assert.equal(scene.shipView.focus,null);
+    assert.equal(scene.shipView.zoom,1);
+  } finally {dom.window.close();}
+});
+
+test('Ship checks use only running, pinned revisions and non-removed Lean paths',async()=>{
+  const feed=live(),repo='the-omega-institute/trureturing',sha='a'.repeat(40);
+  const run={repository:repo,status:'in_progress',head_sha:sha};
+  feed.organization.observed_at=new Date().toISOString();
+  feed.focus_runs={[repo]:{runs:[run,run,{...run,status:'completed',head_sha:'b'.repeat(40)},
+    {...run,head_sha:'main'},{...run,repository:'other',head_sha:'c'.repeat(40)}]}};
+  const {dom,win}=await boot({live:feed});
+  try {
+    const urls=[];
+    win.fetch=async url=>{
+      urls.push(url);
+      return {ok:true,json:async()=>({sha,files:[{filename:'D5/S3/A.lean'},
+        {filename:'D5/B.lean',status:'removed'},{filename:'D5/C.md'}]})};
+    };
+    win.checkedModules();
+    await settle();
+    const sets=win.checkedModules();
+    assert.deepEqual(urls,['https://api.github.com/repos/'+repo+'/commits/'+sha]);
+    assert.deepEqual([...sets[0]],['D5/S3/A']);
+  } finally {dom.window.close();}
+});
+
 test('Cosmos restores the station orbital positions after tracking the ship', async () => {
   const {win,dom,scene,doc} = await boot();
   try {
