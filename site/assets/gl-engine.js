@@ -1035,8 +1035,8 @@
       vAlpha *= isCloud>.5 ? .045 : .73+.26*overview+1.26*focus;
       if (isCloud<.5 && vAlpha>0.) {
         float nearStar = 1.-smoothstep(3.,10.,clip.w);
-        gl_PointSize = max(gl_PointSize,(1.+nearStar*3.5)*uDpr);
-        vAlpha = max(vAlpha, .68*nearStar*uGatherAlpha[gi]);
+        gl_PointSize = max(gl_PointSize,(1.+nearStar*4.6)*uDpr);
+        vAlpha = max(vAlpha, .91*nearStar*uGatherAlpha[gi]);
       }
     }
     vAlpha *= mix(1.0, isCloud > 0.5 ? 0.055 : (isLantern > 0.5 ? 0.38 : 0.80), detail);

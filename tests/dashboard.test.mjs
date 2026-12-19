@@ -1758,6 +1758,26 @@ test('Ship focus resets on zoom out and on re-entry', async () => {
   } finally {dom.window.close();}
 });
 
+test('Lean4Human keeps imports and their Mathlib source pinned to the selected release',async()=>{
+  const {dom,win,doc}=await boot();
+  try {
+    assert.equal(doc.querySelector('button[data-layer="ship"]').textContent,'Lean4Human');
+    const commit='a'.repeat(40),rev='b'.repeat(40);
+    const header=['/- digest: A verified result. -/','module','-- import D5.Comment',
+      'import Mathlib.Tactic.Ring','import Mathlib.NumberTheory.Bertrand','public import D5.S3.Base',
+      'namespace Example','import D5.Late'].join('\n');
+    assert.equal(win.surveyHeader(header).digest,'A verified result.');
+    win.fetch=async url=>({ok:true,text:async()=>header,json:async()=>({packages:[
+      {name:'mathlib',url:'https://github.com/leanprover-community/mathlib4',rev}]})});
+    const imports=win.directSurveyImports({module:'D5/S3/Test',commit});
+    await settle();
+    assert.deepEqual([...imports],['D5/S3/Base','Mathlib/NumberTheory/Bertrand','Mathlib/Tactic/Ring']);
+    assert.equal(win.galaxyNodeSourceUrl('Mathlib/NumberTheory/Bertrand',commit),
+      'https://github.com/leanprover-community/mathlib4/blob/'+rev+'/Mathlib/NumberTheory/Bertrand.lean');
+    assert.equal(win.galaxyNodeSourceUrl('Mathlib/NumberTheory/Bertrand','c'.repeat(40)),null);
+  } finally {dom.window.close();}
+});
+
 test('Ship checks resolve exact live revisions without the commit API',async()=>{
   const feed=live(),repository='the-omega-institute/trureturing',commit='a'.repeat(40);
   feed.organization.observed_at=new Date().toISOString();
@@ -2116,7 +2136,7 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
     doc.querySelector('#survey-stage').click();
     assert.equal(truthGrowth.manualFocus.cid,3);
     assert.equal(win.followingShip(),false);
-    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/飞船/);
+    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/返回全景/);
     win.pauseSurveyClock(nav,200,true);
     win.pauseSurveyClock(nav,4200,true);
     win.pauseSurveyClock(nav,10200,false);

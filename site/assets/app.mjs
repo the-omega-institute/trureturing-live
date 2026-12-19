@@ -3468,7 +3468,7 @@ const holoWorld = {
 
 const LAYER_PRESETS = {
   station: { pitch: .23, dist: 26.2, lookY: 2.55, lookZ: -.35, stationAlpha: 1, galaxyAlpha: 1, minPitch: -.02, maxPitch: .78, tag: '空间站', tagEn: 'STATION' },
-  ship: { pitch: .16, dist: 4.2, lookY: 2.5, lookZ: 0, stationAlpha: 0, galaxyAlpha: 1, minPitch: 0, maxPitch: .75, tag: '飞船', tagEn: 'SHIP' },
+  ship: { pitch: .16, dist: 4.2, lookY: 2.5, lookZ: 0, stationAlpha: 0, galaxyAlpha: 1, minPitch: 0, maxPitch: .75, tag: 'Lean4Human', tagEn: 'Lean4Human' },
   galaxy:  { pitch:  0.34, dist: 27.4, lookY: 2.50, lookZ: -0.55, stationAlpha: 0.00, galaxyAlpha: 1.15, minPitch: -0.24, maxPitch: 0.78, tag: '星空 · 环绕真值星系', tagEn: 'COSMOS · ORBITAL TRUTH GALAXIES' }
 };
 
@@ -5381,6 +5381,7 @@ function rebuildRecentTruthGrowth() {
 
   // Sort each cluster's events newest-first and build deterministic outward-expanding organic sprouts
   for (const [cid, bucket] of truthGrowth.recentByCluster) {
+    bucket.publishedCount=new Set(bucket.events.filter(ev=>!ev.preview && ev.module).map(ev=>ev.module)).size;
     bucket.events.sort((a, b) => (timestamp(b.at) || 0) - (timestamp(a.at) || 0));
     bucket.latest = bucket.events[0] || null;
     const cluster = truthNebula.clusters.find(c => c.id === cid);
@@ -5937,9 +5938,9 @@ function updateGalaxyBackBar() {
   details.textContent=L('查看节点','Node details');
   backBtn.textContent = inNode ? tr('back_galaxy', '← 返回星系')
     : deeper ? L('← 上一级','← Back')
-    : ship ? L('← 返回飞船', '← Back to Ship') : tr('back_panorama', '← 返回全景');
+    : ship ? L('← 返回全景', '← Overview') : tr('back_panorama', '← 返回全景');
   if (homeBtn) {
-    homeBtn.textContent = ship ? L('返回飞船', 'Back to Ship') : tr('home_panorama', '返回全景');
+    homeBtn.textContent = ship ? L('返回全景', 'Overview') : tr('home_panorama', '返回全景');
     homeBtn.hidden = !inNode && !deeper;
   }
 }
@@ -6110,6 +6111,10 @@ function galaxyDetailsUsable(details, release, count) {
 
 function galaxyNodeSourceUrl(module, commit) {
   if (!module || !/^[0-9a-f]{40}$/.test(String(commit || ''))) return null;
+  if(module.startsWith('Mathlib/')) {
+    const rev=surveyMathlib.get(commit);
+    return rev ? 'https://github.com/leanprover-community/mathlib4/blob/'+rev+'/'+module+'.lean' : null;
+  }
   return `${TRUTH_SOURCE_BLOB}/${commit}/${module}.lean`;
 }
 
@@ -6117,7 +6122,7 @@ function galaxyNodeInfo(pick, details, clusters, links = null) {
   if(pick.kind==='import')return {
     isNew:false,badge:L('直接依赖','Direct import'),title:shortModuleName(pick.module),
     module:pick.module,summary:L('由 ','Imported by ')+shortModuleName(pick.from)+L(' 直接引用。','.'),
-    meta:[pick.commit.slice(0,8)],href:galaxyNodeSourceUrl(pick.module,pick.commit)
+    meta:[pick.module.startsWith('Mathlib/') ? 'Mathlib' : pick.commit.slice(0,8)],href:galaxyNodeSourceUrl(pick.module,pick.commit)
   };
   const cluster = (clusters || []).find(c => c.id === pick.cid);
   const gName = cluster ? langGalaxyName(cluster) : '';
@@ -6133,7 +6138,7 @@ function galaxyNodeInfo(pick, details, clusters, links = null) {
       module: pick.module,
       summary: pick.preview
         ? L('预览演示节点，不计入真值图谱。', 'Preview demo node; not counted in the live Truth DAG.')
-        : L('dev 分支上新增冻结状态的 D5 模块。', 'Newly frozen D5 theorem module committed to the dev branch.'),
+        : surveyDigest.get(pick.commit+'/'+pick.module+'.lean') || L('dev 分支上新增冻结状态的 D5 模块。', 'Newly frozen D5 theorem module committed to the dev branch.'),
       meta: [isEn() ? `Frozen ${relative(pick.at)}` : `${relative(pick.at)}冻结`, galaxy, stratum].filter(Boolean),
       href: pick.preview ? null : galaxyNodeSourceUrl(pick.module, pick.commit)
     };
@@ -6527,6 +6532,7 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
   ctx.font=small?'500 10px system-ui':'500 12px system-ui';
   for(const cl of truthNebula.clusters) {
     const site=shipView.sites.get(cl.id);
+    if(shipView.focus && (shipView.focus.cid!==cl.id || shipView.focus.kind!=='field'))continue;
     const [nx,ny,nz]=site?[site.nx,site.ny,site.nz]:cl.center.map(v=>v/1000);
     const [x,y]=project(nx,ny,nz,cl.id);
     if(x<0||x>width||y<0||y>h)continue;
@@ -6551,6 +6557,8 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
 
 const surveyChecks = new Map();
 const surveyImports = new Map();
+const surveyMathlib = new Map();
+const surveyDigest = new Map();
 const surveyRepo = 'the-omega-institute/trureturing';
 
 // Resolve only pinned public revisions. A run identifies a changeset, never an agent.
@@ -6586,19 +6594,42 @@ function checkedModules() {
     }));
 }
 
+async function resolveSurveyMathlib(commit) {
+  if(surveyMathlib.has(commit))return;
+  if(surveyMathlib.size>=64)surveyMathlib.delete(surveyMathlib.keys().next().value);
+  surveyMathlib.set(commit,null);
+  const response=await fetch('https://raw.githubusercontent.com/'+surveyRepo+'/'+commit+'/lake-manifest.json',
+    {signal:AbortSignal.timeout(8000)});
+  if(!response.ok)return;
+  const pkg=(await response.json()).packages?.find(p=>p.name==='mathlib' &&
+    /^https:\/\/github\.com\/leanprover-community\/mathlib4(?:\.git)?$/.test(p.url));
+  if(/^[0-9a-f]{40}$/.test(pkg?.rev))surveyMathlib.set(commit,pkg.rev);
+}
+
+function surveyHeader(text) {
+  const digest=text.match(/^\s*(?:\/-\s*)?digest:\s*([^\n]+)/m)?.[1].replace(/-\/.*$/,'').trim();
+  const header=text.replace(/\/-[\s\S]*?-\//g,'');
+  const imports=[];
+  for(const line of header.split('\n')) {
+    const code=line.split('--')[0].trim();
+    if(!code || code==='module' || code==='prelude')continue;
+    const match=code.match(/^(?:public\s+)?(?:meta\s+)?import\s+([\w'.]+)$/);
+    if(!match)break;
+    if(/^(D5|Mathlib)\./.test(match[1]))imports.push(match[1].replaceAll('.','/'));
+  }
+  const rank=m=>m.startsWith('D5/')?0:m.startsWith('Mathlib/Tactic/')?2:1;
+  return {digest,imports:imports.sort((a,b)=>rank(a)-rank(b))};
+}
+
 function directSurveyImports(node) {
-  if (!galaxyNodeSourceUrl(node.module,node.commit) || !/^D5(?:\/[\w']+)+$/.test(node.module)) return new Set();
+  if (!galaxyNodeSourceUrl(node.module,node.commit) || !/^(D5|Mathlib)(?:\/[\w']+)+$/.test(node.module)) return new Set();
   const path=node.commit+'/'+node.module+'.lean';
-  return surveyModules(surveyImports,path,'https://raw.githubusercontent.com/'+surveyRepo+'/'+path,async response=>{
-    const header=(await response.text()).slice(0,32768).replace(/\/-[\s\S]*?-\//g,'');
-    const imports=[];
-    for(const line of header.split('\n')) {
-      const code=line.split('--')[0].trim();
-      if(!code || code==='module' || code==='prelude') continue;
-      const match=code.match(/^(?:public\s+)?(?:meta\s+)?import\s+([\w'.]+)$/);
-      if(!match) break;
-      if(match[1].startsWith('D5.')) imports.push(match[1].replaceAll('.','/'));
-    }
+  const repo=node.module.startsWith('Mathlib/') ? 'leanprover-community/mathlib4/'+surveyMathlib.get(node.commit) : surveyRepo+'/'+node.commit;
+  return surveyModules(surveyImports,path,'https://raw.githubusercontent.com/'+repo+'/'+node.module+'.lean',async response=>{
+    const {digest,imports}=surveyHeader((await response.text()).slice(0,32768));
+    if(imports.some(m=>m.startsWith('Mathlib/')))resolveSurveyMathlib(node.commit).catch(()=>{});
+    if(surveyDigest.size>=64)surveyDigest.delete(surveyDigest.keys().next().value);
+    surveyDigest.set(path,digest);
     return imports;
   });
 }
@@ -6614,29 +6645,32 @@ function drawSurveyImports(ctx,source,imports,width,height,ink) {
   const compact=width<680,refs=[],gl=holoCam.gl;
   const {Vector3,CatmullRomCurve3}=StationCurves;
   const center=new Vector3(...shipNodeWorld(gl,source));
-  const paths=[...imports].slice(0,8);
+  const overview=!shipView.focus;
+  const paths=[...imports].slice(0,overview?(compact?2:3):(compact?5:8));
   // Let the surrounding atlas expand freely while keeping local references
   // within reach on repeated zooms into the same module.
   const zoom=surveyZoom();
   const fit=Math.min(source.branchScale || 1,zoom/.36);
-  const size=Math.min(compact?1.24:1.49,1.54*width/height)*fit;
+  const size=Math.min(compact?1.15:1.5,1.52*width/height)*fit;
+  const slots=[[1.27,.34,-.57],[.9,.02,-.41],[-1.12,-.34,.35],
+    [-1.42,-.06,.78],[.94,-.32,.62],[-1.34,.35,-.14],[1.28,-.11,.68],[-.82,.56,-.55]];
   const project=v=>gl.project(...v.toArray());
   ctx.save();
   for(const [i,module] of paths.entries()) {
-    const a=paths.length===1 ? .42 : (i+.18)*2*Math.PI/paths.length;
-    const ray=new Vector3(Math.cos(a),.12*Math.sin(2*a)-.21*Math.sin(a),Math.sin(a));
-    const end=center.clone().addScaledVector(ray,size*(1+.14*Math.sin(i*2.4)));
+    const ray=new Vector3(...slots[i]);
+    if(overview && source.x>width*.6)ray.x*=-1;
+    const end=center.clone().addScaledVector(ray,size);
     const p=project(end);
     if(!p || p.x<12||p.x>width-12||p.y<(compact?90:136)||p.y>height-(compact?82:136))continue;
     const q={kind:'import',module,from:source.module,commit:source.commit,cid:source.cid,
       world:end.toArray(),branchScale:Math.min(1,shipView.zoom/.36)*.56,...p};
     refs.push(q);
-    const mid=center.clone().lerp(end,.52).add(new Vector3(-ray.z,.35,ray.x).multiplyScalar(.29*size));
+    const mid=center.clone().lerp(end,.51).add(new Vector3(-ray.z,.31,ray.x).multiplyScalar(.19*size));
     const curve=new CatmullRomCurve3([center,mid,end]);
     const t=state.quiet||reduced ? .5 : (shipView.clock*.18+i*.17)%1;
-    const depth=Math.min(1.4,p.s*4.85/height);
-    ctx.lineWidth=depth;
-    ctx.strokeStyle=rgba(ink,.45*depth);
+    const depth=Math.min(1.4,p.s*(overview?9:4.85)/height);
+    ctx.lineWidth=depth*1.2;
+    ctx.strokeStyle=rgba(ink,(module.startsWith('Mathlib/Tactic/')?.27:.54)*depth);
     ctx.beginPath();
     for(let j=0;j<=16;j++) {
       const point=project(curve.getPoint(j/16));
@@ -6832,7 +6866,8 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
   const active=flight && shipView.focus;
   const focusNode=active?.kind==='field'?shipView.sites.get(active.cid):active;
   const refFocus=focusNode?.kind==='import';
-  const origin=refFocus ? {...focusNode,...holoCam.gl.project(...focusNode.world)}
+  const origin=flight && !active ? freshByModule.get(flight)
+    : refFocus ? {...focusNode,...holoCam.gl.project(...focusNode.world)}
     : selPick?.kind==='new'?selPick:freshByModule.get(focusNode?.module);
   if(refFocus) {
     picks.push(origin);
@@ -6889,9 +6924,17 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
       }
     }
     ctx.restore();
-    if(shipView.w<680 && refs?.length)cands.length=0;
-    else if(active)add(origin || fresh.find(p=>p.module===flight),'new');
-    if(refs?.length)refs.forEach(p=>add(p,'check'));
+    if(origin?.kind==='new'){
+      const checking=checks.some(s=>s.has(origin.module));
+      cands.unshift({key:galaxyNodeKey(origin),x:origin.x,y:origin.y+(active?20:37),
+        text:(checking?L('验证中','Verifying'):L('新点亮','New'))+' · '+clip(shortModuleName(origin.module),shipView.w<680?21:36),
+        kind:checking?'check':'new',reference:true,keepInside:true});
+    } else if(active && refFocus)add(origin,'focus');
+    if(refs?.length && (active || shipView.w>=680))refs.forEach(p=>add(p,'check'));
+    if(active && shipView.w>=680) {
+      fresh.filter(p=>p.cid===active.cid && p.module!==origin?.module && !p.preview &&
+        Math.abs(p.x-shipView.w/2)>110).slice(0,2).forEach(p=>add(p,'new'));
+    }
     if(shipView.focus && !refs?.length && !focusStar && !refFocus && !origin){
       fresh.filter(p=>p.cid===shipView.focus.cid).slice(0,2).forEach(p=>add(p,'new'));
       const hubs=picks.filter(p=>p.kind==='star'&&p.cid===shipView.focus.cid).sort((a,b)=>b.weight-a.weight);
@@ -10503,16 +10546,46 @@ function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   const module=current.module || galaxyDetail.data?.stars?.[current.idx]?.[0];
   const commit=current.commit || galaxyDetail.data?.source_commit;
   const url=galaxyNodeSourceUrl(module,commit);
+  const insight=$('#survey-insight');
+  const checking=module && checkedModules().some(set=>set.has(module));
+  const row=galaxyDetail.data?.stars?.[current.idx];
+  const recent=truthGrowth.recentByCluster.get(cid)?.publishedCount || 0;
+  const runs=state.stream?.focus_runs?.[surveyRepo]?.runs;
+  const run=!focus && !isStale() && Array.isArray(runs) && runs.find(r=>
+    r.repository===surveyRepo && r.status==='in_progress' && r.title && /^https:\/\/github\.com\/the-omega-institute\/trureturing\/actions\/runs\/\d+$/.test(r.url));
+  const hidden=!focus&&!run;
+  if(insight.hidden!==hidden)insight.hidden=hidden;
+  const runLink=$('#survey-run');
+  if(runLink.hidden!==!run)runLink.hidden=!run;
+  if(run) {
+    write('#survey-summary','');
+    write('#survey-links','');
+    write('#survey-run',L('验证中 · ','CI · ')+run.title+' ↗');
+    if(runLink.href!==run.url)runLink.href=run.url;
+  }
+  if(focus) {
+    const path=commit+'/'+module+'.lean';
+    const summary=row?.[2] || surveyDigest.get(path) || (current.from
+      ? L('由 '+shortModuleName(current.from)+' 直接引用','Imported by '+shortModuleName(current.from)) : '');
+    write('#survey-summary',summary);
+    if($('#survey-summary').title!==summary)$('#survey-summary').title=summary;
+    const count=surveyImports.get(path)?.size;
+    const links=row ? nodeConnections(current.idx,galaxyDetail.data) : null;
+    const deps=links ? L('依赖 '+links.prereqs.length+' · 被引用 '+links.dependents.length,
+      links.prereqs.length+' prerequisites · '+links.dependents.length+' dependents')
+      : count ? L('直接导入 '+count,count+' direct imports') : '';
+    write('#survey-links',[deps,recent?L('本区近期点亮 '+recent,recent+' new in field'):''].filter(Boolean).join('   ·   '));
+  }
   write('#survey-result',current.kind==='import'?L('直接依赖','Direct import'):
-    current.at ? (isStale()?L('数据延迟','Delayed'):relative(current.at)) : '');
+    checking ? L('验证中','Verifying') : current.at ? (isStale()?L('数据延迟','Delayed'):L(relative(current.at)+'点亮','New '+relative(current.at))) : '');
   const source=$('#survey-module');
-  const title=url ? [module,commit.slice(0,8),current.at].filter(Boolean).join(' · ') : field;
-  if (source.title!==title || source.dataset.commit!==(commit||'')) {
+  const title=module ? [module,(module.startsWith('Mathlib/')?surveyMathlib.get(commit):commit)?.slice(0,8),current.at].filter(Boolean).join(' · ') : field;
+  if (source.title!==title || source.dataset.commit!==(commit||'') || source.getAttribute('href')!==url) {
     source.title=title;
     source.dataset.commit=commit||'';
     if(url)source.href=url;
     else source.removeAttribute('href');
-    source.textContent=url?shortModuleName(module)+' ↗':L('星区全景','Field overview');
+    source.textContent=module?shortModuleName(module)+(url?' ↗':''):L('星区全景','Field overview');
   }
   write('#survey-crew',L('航迹示意','Illustrative routes'));
   drawProbeFleet(gl,ctx,pose,width,time,color);

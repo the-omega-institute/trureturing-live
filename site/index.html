@@ -47,7 +47,7 @@
         <div class="layer-switcher" role="group" aria-label="Spatial layers" data-i18n-aria="layers_label">
           <button type="button" data-layer="galaxy" aria-pressed="false" data-i18n="layer_galaxy" data-i18n-title="layer_galaxy_title" title="Grand 3D Truth DAG Starfield Cosmos">Cosmos</button>
           <button type="button" data-layer="station" aria-pressed="true" data-i18n="layer_station" data-i18n-title="layer_station_title" title="Orbital station">Station</button>
-          <button type="button" data-layer="ship" aria-pressed="false" data-i18n="layer_ship" data-i18n-title="layer_ship_title" title="Follow the Lean4Human mothership">Ship</button>
+          <button type="button" data-layer="ship" aria-pressed="false" data-i18n="layer_ship" data-i18n-title="layer_ship_title" title="Lean4Human research activity">Lean4Human</button>
         </div>
         <button class="nav-tool" id="find-open" data-i18n-title="find_records" title="Search" type="button">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
@@ -173,6 +173,11 @@
               <span id="survey-context"></span>
               <span id="survey-field"></span>
               <progress id="survey-progress" aria-labelledby="survey-stage" max="1" value="0"></progress>
+            </div>
+            <div id="survey-insight" hidden>
+              <a id="survey-run" target="_blank" rel="noopener noreferrer" hidden></a>
+              <span id="survey-summary"></span>
+              <span id="survey-links"></span>
             </div>
           </div>
           <div id="cruise-caption" hidden></div>
