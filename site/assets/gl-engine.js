@@ -344,6 +344,7 @@
   uniform sampler2D uDensity;
   uniform vec2 uDensityScale;
   uniform bool uShipView;
+  uniform vec4 uPatrol;
   uniform float uAspect;
   uniform float uNdcShiftX;
   out vec4 fragColor;
@@ -461,6 +462,19 @@
       }
       if (uTheme > .5) glow = vec3(.04,.59,.29)*glow.g;
       col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
+    }
+
+    // Light scattered below the patrol vessel, anchored to its projected lamp.
+    if (uPatrol.z > 0.) {
+      vec2 q=(p-uPatrol.xy)/uPatrol.z;
+      float down=max(0.,-q.y);
+      float spread=.12+.27*down;
+      float shaft=exp(-q.x*q.x/(spread*spread))*smoothstep(-.3,.4,-q.y)*exp(-down*.82);
+      float rim=exp(-dot(q,q)*.65);
+      float dust=.83+.4*n1;
+      vec3 ice=uTheme>.5 ? vec3(.14,.96,.55) : vec3(.38,.78,.96);
+      vec3 key=uTheme>.5 ? ice : vec3(1.,.84,.57);
+      col+=(ice*(.084*rim+.21*shaft)+key*.24*exp(-dot(q,q)*9.))*dust*uPatrol.w;
     }
 
     // Subtle aura strictly behind the crowning Akasha Eye
@@ -1017,8 +1031,8 @@
     float detail = uGrowthDetail[gi];
     if(uLens[0].w>0. && gi>0) {
       float overview = smoothstep(7.,15.,clip.w);
-      gl_PointSize *= .65+.46*overview+1.22*focus;
-      vAlpha *= isCloud>.5 ? .055 : .68+.49*overview+1.26*focus;
+      gl_PointSize *= .68+.23*overview+.94*focus;
+      vAlpha *= isCloud>.5 ? .045 : .73+.26*overview+1.26*focus;
       if (isCloud<.5 && vAlpha>0.) {
         float nearStar = 1.-smoothstep(3.,10.,clip.w);
         gl_PointSize = max(gl_PointSize,(1.+nearStar*3.5)*uDpr);
@@ -2599,7 +2613,7 @@
       // Borrow the bloom target before the sky pass. The reduced viewport caps
       // fill cost regardless of display DPI. The sky sits behind all solid meshes.
       let densityW = 0, densityH = 0;
-      if (params.shipView && !vessel?.target?.module && this.geo.starCount && ringVis > .04 && !isLight) {
+      if (params.shipView && this.geo.starCount && ringVis > .04 && !isLight) {
         const scale = Math.min(.25, (this.detailLevel ? 320 : 210) / this.fboH, 560 / this.fboW);
         densityW = Math.max(1, Math.round(this.fboW * scale));
         densityH = Math.max(1, Math.round(this.fboH * scale));
@@ -2610,7 +2624,7 @@
         gl.disable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
-        drawStarBuffer(Math.min(34, densityH * .125));
+        drawStarBuffer(Math.min(34, densityH * (params.surveyOrbit ? .084 : .125)));
         gl.uniform1f(this.starProg.u.uDensityDiameter, 0);
       }
 
@@ -2631,6 +2645,10 @@
         gl.uniform1i(sk.u.uDensity, 0);
         gl.uniform2f(sk.u.uDensityScale, densityW / this.bloomA.w, densityH / this.bloomA.h);
         gl.uniform1i(sk.u.uShipView, params.shipView ? 1 : 0);
+        const lamp=params.surveyOrbit && vessel && this.project(...vessel.lamp);
+        if(lamp)gl.uniform4f(sk.u.uPatrol,(lamp.x-.5*this.cssW)/this.cssH,.5-lamp.y/this.cssH,
+          lamp.s*vessel.scale*vessel.stern/this.cssH,params.surveyOrbit.visibility);
+        else gl.uniform4f(sk.u.uPatrol,0,0,0,0);
         gl.uniform1f(sk.u.uTheme, themeIdx);
         gl.uniform1f(sk.u.uTime, tAnim);
         gl.uniform1f(sk.u.uYaw, this.yaw);
@@ -2891,14 +2909,14 @@
           // The mothership and the craft use the station's own tints, panel edges and emissive gold.
           const drawHull = (hull, alpha, active) => {
             for (const { mesh, tint } of hull.parts) {
-              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.26 : 0.16, alpha, 99.0);
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.26 : params.surveyOrbit ? .26 : .16, alpha, 99.0);
             }
             this.drawMesh(hull.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
             if (hull.berths) this.drawMesh(hull.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
           };
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
-            drawHull(this.vesselMesh, vessel.alpha, 0.55);
+            drawHull(this.vesselMesh, vessel.alpha, params.surveyOrbit ? .82 : .55);
             for (const probe of vessel.probes || []) {
               this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale/this.geo.cellRadius);
               drawHull(this.geo.craft,probe.alpha,probe.active?.9:.18);
@@ -3084,7 +3102,7 @@
             gl.useProgram(dl.p);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
             gl.uniformMatrix4fv(dl.u.uModel, false, this.identityMat);
-            gl.uniform1f(dl.u.uAlphaMul, Math.min(1.08, ringVis));
+            gl.uniform1f(dl.u.uAlphaMul, Math.min(1.08, ringVis)*(params.surveyOrbit ? 1-.54*params.surveyOrbit.visibility : 1));
             gl.uniform1f(dl.u.uGenesisCut, genesisCut);
             gl.uniform1f(dl.u.uGalaxyBoost, galaxyBoost);
             gl.uniform1f(dl.u.uTheme, themeIdx);

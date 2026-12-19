@@ -4003,8 +4003,11 @@ function moduleStation(target,mesh,scale) {
   const {right,up}=galaxyViewBasis(0,SHIP_PITCH), normal=cross3(right,up);
   const t=shipView.clock*.085;
   const compact=shipView.w<680;
-  const pos=right.map((v,i)=>v*Math.sin(t)*(compact?.82:1.65)+up[i]*((compact?3.25:3.62)+.14*Math.cos(t))+normal[i]*.5);
-  const direction=unit3(up.map((v,i)=>-v*.58+normal[i]*.68+right[i]*(.44+.16*Math.sin(t))));
+  const short=clamp01((870-shipView.h)/190);
+  const rise=compact?3.25:3.61-.4*short;
+  const sweep=compact?.72:1.48-.58*short;
+  const pos=right.map((v,i)=>v*Math.sin(t)*sweep+up[i]*(rise+.11*Math.cos(t))+normal[i]*.5);
+  const direction=unit3(up.map((v,i)=>-v*.8+normal[i]*.46+right[i]*(.14+.22*Math.sin(t))));
   return {pos,normal,direction,star,bearing:0,anchor:pos};
 }
 
@@ -4054,7 +4057,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   lean4human.alpha += (want - lean4human.alpha) * (1 - Math.exp(-Math.max(0.008, stepDt) * 4));
   const frame=tracking && !live && shipFraming(gl,surveyWidth);
   if (live && !state.quiet && !reduced && !holoCam.dragging) shipView.clock+=stepDt;
-  const scale = live ? Math.min(1.31,surveyWidth/gl.cssH*1.56)*surveyZoom()/mesh.stern : tracking ? frame.radius/mesh.stern
+  const scale = live ? Math.min(1.31,surveyWidth/gl.cssH*1.56,Math.max(1.04,gl.cssH/610))*surveyZoom()/mesh.stern : tracking ? frame.radius/mesh.stern
     : api.vesselScale(crew) * (state.layer === 'galaxy' ? .46 : 1);
   const still = state.quiet || reduced;
   const pace = api.tempo(crew);
@@ -4112,7 +4115,7 @@ function stepVessel(nowMs, stepDt, galaxyFocused, w, h, maxSafeX, surveyWidth=ma
   const beam = holding ? growthEase(hold / 0.1) * (1 - growthEase((hold - 0.93) / 0.07)) : 0;
   // The honeycomb turns slowly about its heading, the lattice's threefold axis. The lamp is kept
   // on that axis, so it looks straight along the heading at the proposition.
-  const roll = live ? .55+shipView.clock*.035 : still ? 0.5 : nowMs / 5200;
+  const roll = live ? .15+shipView.clock*.025 : still ? 0.5 : nowMs / 5200;
   const aside = gl.aimPoint([0, 0, 0], dir, roll, scale, [0, mesh.lamp[1], mesh.lamp[2]]);
   for (let i = 0; i < 3; i++) pos[i] -= aside[i];
   const lamp = gl.aimPoint(pos, dir, roll, scale, mesh.lamp);
@@ -5764,16 +5767,19 @@ function surveyAtlas(width,height,sites) {
   shipView.orbit={rx,rz};
   // Stagger the eight fields in depth. Leave a clear sightline above the far arm.
   const slots=[[-.84,.22,-.47],[-.66,-.48,.46],[.82,.25,-.65],
-    [-.17,-.16,.12],[.39,-.34,.62],[.89,-.24,.1],[.19,.13,-.28],[-.13,-.47,.81]];
+    [-.19,-.13,.12],[.44,-.31,.65],[.9,-.22,.05],[.16,.15,-.32],[-.06,-.38,.62]];
   for(const {id} of truthNebula.clusters) {
     const {center,radius}=galaxyWorldFrame(id);
     const [x,y,z]=slots[id],site=sites.get(id);
     const target=[x*rx,y,z*rz];
-    const pivot=site?gl.mapSkyPointBase(site.nx,site.ny,site.nz,id):center;
     const span=half*Math.min(.305,width/height*.21);
-    const scale=span*(site?1.01:.92)/radius;
-    const lens=site?[...target,span*.046]:null;
-    layout.set(id,{pivot,offset:target.map((v,i)=>v-pivot[i]),scale,stretch:[1.32,.94,1.28],lens});
+    const scale=span*(site?1.01:.96)/radius;
+    const stretch=[1.39,.86,1.32];
+    const work=site && gl.mapSkyPointBase(site.nx,site.ny,site.nz,id);
+    // Limit how far an off-centre work site can shift its home field.
+    const pivot=work ? center.map((v,i)=>v+.46*(work[i]-v)) : center;
+    const lens=work ? [...work.map((v,i)=>target[i]+(v-pivot[i])*scale*stretch[i]),span*.046] : null;
+    layout.set(id,{pivot,offset:target.map((v,i)=>v-pivot[i]),scale,stretch,lens});
   }
   return layout;
 }
@@ -6396,21 +6402,37 @@ function drawSurveyBridges(ctx,gl,light) {
   if(shipView.bridges?.layout!==layout || shipView.bridges.links!==links || shipView.bridges.sites!==sites) {
     const {Vector3,CatmullRomCurve3}=StationCurves;
     const paths=[];
-    const anchor=id=>{
-      const field=layout.get(id);
-      return new Vector3(...field.pivot).add(new Vector3(...field.offset));
-    };
+    // Pick a representative star near each field's centre. Let the individual
+    // filaments enter at different stars rather than meeting at a single knot.
+    const anchors=new Map();
+    for(const [id,field] of layout) {
+      const center=new Vector3(...field.pivot).add(new Vector3(...field.offset));
+      const nearby=[];
+      for(const [x,y,z,cid] of truthNebula.stars) {
+        if(cid!==id)continue;
+        const p=new Vector3(...gl.mapSkyPoint(x/1000,y/1000,z/1000,id));
+        nearby.push({p,d:p.distanceToSquared(center)});
+      }
+      nearby.sort((a,b)=>a.d-b.d);
+      anchors.set(id,nearby.slice(0,6).map(q=>q.p));
+    }
+    const anchor=(id,i)=>anchors.get(id)[i%anchors.get(id).length];
     for(const [a,b,forward,reverse=0] of links) {
-      if(!layout.has(a)||!layout.has(b)||!(forward+reverse))continue;
-      const from=anchor(a),to=anchor(b);
+      if(!anchors.get(a)?.length||!anchors.get(b)?.length||!(forward+reverse))continue;
       const weight=Math.min(1,Math.sqrt((forward+reverse)/600));
-      const depth=Math.min(1.65,from.distanceTo(to)*.155);
       const pathsCount=weight>.5 ? (w<680?2:3) : 1;
       for(let i=0;i<pathsCount;i++) {
-        const mid=from.clone().lerp(to,.5);
-        mid.y-=depth*(1+i*.13);
-        mid.z+=depth*(.8-i*.06);
-        const curve=new CatmullRomCurve3([from,mid,to]);
+        const from=anchor(a,b+i),to=anchor(b,a+i);
+        const depth=Math.min(1.6,from.distanceTo(to)*.15);
+        const bend=depth*(1+i*.12);
+        const start=from.clone().lerp(to,.25);
+        const end=from.clone().lerp(to,.75);
+        // Follow the orbital plane in a broad arc through the lower field.
+        start.y-=bend*.67;
+        end.y-=bend*.6;
+        start.z+=bend*.72;
+        end.z+=bend*.5;
+        const curve=new CatmullRomCurve3([from,start,end,to]);
         paths.push({points:curve.getPoints(40),weight,main:i===0,active:sites.has(a)||sites.has(b)});
       }
     }
@@ -6420,7 +6442,7 @@ function drawSurveyBridges(ctx,gl,light) {
   ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
   for(const {points,weight,main,active} of shipView.bridges.paths) {
     ctx.strokeStyle=light?'#295570':active?'#8acddd':'#97aecf';
-    ctx.globalAlpha=alpha*(.065+.34*weight)*(main?1:.43);
+    ctx.globalAlpha=alpha*(.045+.31*weight)*(main?1:.43);
     ctx.lineWidth=main?1:.7;
     ctx.beginPath();
     for(const q of points) {
@@ -6437,7 +6459,20 @@ function drawSurveyBridges(ctx,gl,light) {
   ctx.restore();
 }
 
-// The survey shares the open galaxy's hit targets, but only labels explicit selections.
+function surveyFieldName(cl) {
+  if(!isEn() && cl?.zh===cl?.name) {
+    if(cl?.name==='Geometry')return '几何';
+    if(cl?.name==='Zeros')return '零点';
+  }
+  return cl ? langGalaxyName(cl) : '';
+}
+
+function patrolRing(pose,a,size=1.94,tilt=-.13) {
+  const radius=pose.scale*pose.stern*size;
+  const dx=radius*Math.cos(a),dz=radius*Math.sin(a);
+  return [pose.pos[0]+dx,pose.pos[1]+dx*tilt-dz*.17,pose.pos[2]+dz];
+}
+
 function drawShipFields(ctx,project,palette,light,width,h,pose) {
   const small=width<680,gl=holoCam.gl;
   const guard=[],fields=[];
@@ -6448,17 +6483,13 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
     ctx.save();
     ctx.globalAlpha=1-surveyFocus();
     const tone=light?[22,67,78]:[171,215,225];
-    const radius=pose.scale*pose.stern;
-    const t=shipView.clock*.14;
-    const point=(a,size,tilt)=>{
-      const dx=radius*size*Math.cos(a),dz=radius*size*Math.sin(a);
-      return gl.project(pose.pos[0]+dx,pose.pos[1]+dx*tilt-dz*.17,pose.pos[2]+dz);
-    };
-    ctx.lineWidth=.85;
-    for(const [size,tilt] of [[1.48,.21],[1.95,-.13]]) {
+    const t=shipView.clock*.08;
+    const point=(...args)=>gl.project(...patrolRing(pose,...args));
+    ctx.lineWidth=1;
+    for(const [size,tilt] of [[1.48,.21],[1.94,-.13]]) {
       for(const front of [false,true]){
         const start=front ? 0 : Math.PI;
-        ctx.strokeStyle=rgba(tone,front?.51:.21);
+        ctx.strokeStyle=rgba(tone,front?.62:.28);
         ctx.beginPath();
         for(let i=0;i<=64;i++){
           const p=point(start+i*Math.PI/64,size,tilt);
@@ -6472,7 +6503,7 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
     ctx.beginPath();
     for(let i=0;i<72;i++){
       const a=i*Math.PI/36+t;
-      const p=point(a,1.95,-.13),q=point(a,i%6===0?2.07:1.99,-.13);
+      const p=point(a),q=point(a,i%6===0?2.07:1.99);
       if(!p||!q||(Math.sin(a)<0 && Math.abs(p.x-ship.x)<.95*r))continue;
       ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);
     }
@@ -6480,16 +6511,18 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
     ctx.fillStyle=light?'#9d6315':'#ffda95';
     ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=6;
     for(const a of [t,t+Math.PI]) {
-      const p=point(a,1.95,-.13);
+      const p=point(a);
       if(!p||(Math.sin(a)<0 && Math.abs(p.x-ship.x)<.95*r))continue;
       ctx.beginPath();ctx.arc(p.x,p.y,small?1.25:2,0,Math.PI*2);ctx.fill();
     }
     ctx.restore();
     guard.push({lx:ship.x-r,ly:ship.y-r,w:r*2,h:r*2});
   }
-  for(const {screen} of pose.probes) {
+  for(const {screen,scan} of pose.probes) {
     const r=small?12:18;
     if(screen)guard.push({lx:screen.x-r,ly:screen.y-r,w:r*2,h:r*2});
+    const p=scan?.[2];
+    if(p)guard.push({lx:p.x-10,ly:p.y-10,w:20,h:20});
   }
   ctx.font=small?'500 10px system-ui':'500 12px system-ui';
   for(const cl of truthNebula.clusters) {
@@ -6497,12 +6530,12 @@ function drawShipFields(ctx,project,palette,light,width,h,pose) {
     const [nx,ny,nz]=site?[site.nx,site.ny,site.nz]:cl.center.map(v=>v/1000);
     const [x,y]=project(nx,ny,nz,cl.id);
     if(x<0||x>width||y<0||y>h)continue;
-    const text=langGalaxyName(cl);
+    const text=surveyFieldName(cl);
     const node={kind:'field',cid:cl.id,nx,ny,nz};
-    const dy=(y>h*.73 && !site?-1:1)*(small?22:31);
+    const dy=(y>h*.72?-1:1)*(small?24:32);
     fields.push({x,y:y+dy,text,node,keepInside:true,w:ctx.measureText(text).width+10,h:18});
   }
-  const bounds={left:6,top:small?56:126,right:width-6,bottom:h-(small?78:136)};
+  const bounds={left:6,top:small?56:126,right:width-6,bottom:h-(small?82:136)};
   shipView.labels=planGalaxyLabels(fields,8,bounds,guard);
   guard.push(...shipView.labels);
   ctx.textBaseline='middle';ctx.textAlign='left';ctx.lineWidth=4;ctx.strokeStyle=light?'#faf9ef':'#030810';
@@ -6582,15 +6615,19 @@ function drawSurveyImports(ctx,source,imports,width,height,ink) {
   const {Vector3,CatmullRomCurve3}=StationCurves;
   const center=new Vector3(...shipNodeWorld(gl,source));
   const paths=[...imports].slice(0,8);
-  const size=Math.min(1.73,1.6*width/height)*(source.branchScale || 1);
+  // Let the surrounding atlas expand freely while keeping local references
+  // within reach on repeated zooms into the same module.
+  const zoom=surveyZoom();
+  const fit=Math.min(source.branchScale || 1,zoom/.36);
+  const size=Math.min(compact?1.24:1.49,1.54*width/height)*fit;
   const project=v=>gl.project(...v.toArray());
   ctx.save();
   for(const [i,module] of paths.entries()) {
-    const a=(i+.24)*2*Math.PI/paths.length;
-    const ray=new Vector3(Math.cos(a),.22*Math.sin(2*a)-.22*Math.sin(a),Math.sin(a));
+    const a=paths.length===1 ? .42 : (i+.18)*2*Math.PI/paths.length;
+    const ray=new Vector3(Math.cos(a),.12*Math.sin(2*a)-.21*Math.sin(a),Math.sin(a));
     const end=center.clone().addScaledVector(ray,size*(1+.14*Math.sin(i*2.4)));
     const p=project(end);
-    if(!p || p.x<12||p.x>width-12||p.y<64||p.y>height-65)continue;
+    if(!p || p.x<12||p.x>width-12||p.y<(compact?90:136)||p.y>height-(compact?82:136))continue;
     const q={kind:'import',module,from:source.module,commit:source.commit,cid:source.cid,
       world:end.toArray(),branchScale:Math.min(1,shipView.zoom/.36)*.56,...p};
     refs.push(q);
@@ -6846,16 +6883,16 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
       ctx.strokeStyle=rgba(signal,.68);
       ctx.lineWidth=1;
       ctx.beginPath();ctx.arc(p.x,p.y,active?6:3,0,Math.PI*2);ctx.stroke();
-      if(active && named<2 && !cands.some(c=>c.key===galaxyNodeKey(p))) {
+      if(active && p.cid===active.cid && named<2 && !cands.some(c=>c.key===galaxyNodeKey(p))) {
         cands.push({key:galaxyNodeKey(p),x:p.x,y:p.y,text:L('验证','CI')+' · '+clip(shortModuleName(path),24),kind:'check'});
         named++;
       }
     }
     ctx.restore();
     if(shipView.w<680 && refs?.length)cands.length=0;
-    else if(active || shipView.w>=680)add(origin || fresh.find(p=>p.module===flight),'new');
+    else if(active)add(origin || fresh.find(p=>p.module===flight),'new');
     if(refs?.length)refs.forEach(p=>add(p,'check'));
-    if(shipView.focus && !refs?.length && !focusStar && !refFocus){
+    if(shipView.focus && !refs?.length && !focusStar && !refFocus && !origin){
       fresh.filter(p=>p.cid===shipView.focus.cid).slice(0,2).forEach(p=>add(p,'new'));
       const hubs=picks.filter(p=>p.kind==='star'&&p.cid===shipView.focus.cid).sort((a,b)=>b.weight-a.weight);
       for(const p of hubs) {
@@ -6932,6 +6969,7 @@ function drawGalaxyNodeLayer(ctx, cid, project, palette, isLight, w, h, rightGut
       guard.push({lx:ship.x-r,ly:ship.y-r,w:2*r,h:2*r});
     }
     guard.push(...protectedAreas);
+    if(flight)guard.push({lx:0,ly:0,w:Math.min(shipView.w,425),h:shipView.w<680?84:163});
     const bottom=h-$('#survey').offsetHeight-(w<680 ? 14 : 78);
     guard.push({lx:0,ly:bottom,w,h:h-bottom});
   }
@@ -10320,22 +10358,26 @@ function stepProbeFleet(gl,pose,survey,width,time,presence=agentPresence()) {
   pose.presence=presence;
   const {Vector3}=StationCurves;
   const {right,up}=galaxyViewBasis(0,SHIP_PITCH);
-  const back=new Vector3(...cross3(right,up)),hub=new Vector3(...pose.pos);
+  const back=new Vector3(...cross3(right,up));
   if(survey.fleet?.layout!==shipView.layout || !survey.fleet)
     survey.fleet={layout:shipView.layout,lanes:surveyLanes(gl,width),boats:[]};
   const {lanes,boats}=survey.fleet,t=shipView.clock;
   const n=Math.max(7,Math.min(32,presence?.online||0)),small=width<680;
-  while(boats.length<n)boats.push({});
+  const liveChange=survey.fleet.hasPresence && presence && !pose.still;
+  survey.fleet.hasPresence=!!presence;
+  while(boats.length<n)boats.push({active:liveChange?false:undefined});
   if(!presence||pose.still)boats.length=n;
-  while(boats.length>n&&!boats.at(-1).active&&boats.at(-1).recall==null)boats.pop();
+  while(boats.length>n&&!boats.at(-1).active&&!boats.at(-1).flight)boats.pop();
   pose.probes=boats.map((boat,i)=>{
     const lane=lanes[i],active=!!lane&&i<(presence?.working||0);
-    if(boat.active&&!active&&boat.last)boat.recall=t;
-    if(active||!presence||pose.still||t-boat.recall>=3.6)boat.recall=null;
+    const side=i%2?1:-1;
+    // The berth belongs to the craft, so changes in the live count never
+    // reshuffle the other vessels waiting on the outer rail.
+    const angle=(i%2)*Math.PI+((i>>1)%4-1.5)*.43+Math.sin(t*.09)*.1;
+    const berth=new Vector3(...patrolRing(pose,angle,1.94+.29*(i>>3)));
+    if(!liveChange)boat.flight=null;
+    else if(boat.active!==active)boat.flight={start:t,from:boat.last || berth};
     boat.active=active;
-    const side=i%2?1:-1,returning=boat.recall!=null;
-    const berth=hub.clone().addScaledVector(new Vector3(...right),side*pose.scale*pose.stern*(1.1+.42*(i>>3)))
-      .addScaledVector(new Vector3(...up),pose.scale*pose.stern*((i>>1)%4-1.5)*.48);
     let pos=berth,dir=new Vector3(...up),scan=null,node=null;
     if(active){
       const {a,b}=lane,phase=t*(.18+.014*(i%4))+i*2.4;
@@ -10351,15 +10393,28 @@ function stepProbeFleet(gl,pose,survey,width,time,presence=agentPresence()) {
       dir=target.clone().sub(pos).normalize().addScaledVector(tangent,.33*Math.cos(phase)).normalize();
       scan=[gl.project(...a.world),gl.project(...b.world),gl.project(...target.toArray())];
       node=scan[1]&&{...b,...scan[1]};
-      boat.last=pos.clone();
-    } else if(returning) {
-      dir=berth.clone().sub(boat.last).normalize();
-      pos=boat.last.clone().lerp(berth,growthEase((t-boat.recall)/3.6));
     }
+    let size=active?1:.56;
+    if(boat.flight) {
+      const {start,from}=boat.flight;
+      const u=clamp01((t-start)/(3+.14*(i%5)));
+      if(u>=1)boat.flight=null;
+      else {
+        const k=growthEase(u);
+        const course=pos.clone().sub(from);
+        pos=from.clone().lerp(pos,k);
+        pos.y+=.09*course.length()*Math.sin(k*Math.PI);
+        dir=course.normalize().lerp(dir,k*k).normalize();
+        size=.56+.44*(active?k:1-k);
+        scan=null;
+      }
+    }
+    boat.last=pos;
+    const returning=!active&&!!boat.flight;
     const wing=new Vector3(-dir.z,0,dir.x).normalize();
     const bank=Math.atan2(wing.dot(back),wing.clone().cross(dir).dot(back))+side*.24;
     const screen=gl.project(...pos.toArray());
-    const scale=(small?7.8:12.8)*(active||returning?1:.63)*2*Math.tan(.36)*SHIP_RANGE/gl.cssH* Math.sqrt(surveyZoom());
+    const scale=(small?7.8:12.8)*size*2*Math.tan(.36)*SHIP_RANGE/gl.cssH*Math.sqrt(surveyZoom());
     return {i,active,screen,scan,node,site:lane?.site,returning,bank,scale,pos:pos.toArray(),dir:dir.toArray(),
       alpha:active?1:returning?.85:i<(presence?.online||0)?.62:.24};
   });
@@ -10434,7 +10489,7 @@ function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   const focus=galaxyDetail.selectedNode || shipView.focus;
   const current=focus?.kind==='field' ? shipView.sites.get(focus.cid) || focus : focus || target;
   const cid=current.cid ?? shipView.focus?.cid ?? target.cid;
-  const field=galaxyLabel(cid) || L('公理星带','Foundations');
+  const field=surveyFieldName(skyCluster(cid)?.cl) || L('公理星带','Foundations');
   const color=light ? '#006885' : themeIdx===1 ? '#76ffa0' : '#6ee6fa';
   const gold=light ? '#996115' : '#ffd487';
   const write=(id,text)=>{const el=$(id);if(el.textContent!==text) el.textContent=text;};
@@ -10981,7 +11036,7 @@ function drawHolo3DFrame(dt = 0.016) {
       stationFocus: holoCam.stationFocus,
       galaxyFocused: Boolean(galaxyFrame) || tracking,
       shipView: tracking,
-      surveyOrbit:tracking && holoCam.vesselPose?.target.module ? shipView.orbit : null,
+      surveyOrbit:tracking && holoCam.vesselPose?.target.module ? {...shipView.orbit,visibility:1-surveyFocus()} : null,
       sonarRadius: sonarActive ? (sonarU * 22.0) : 0.0,
       sonarAlpha: sonarActive ? (Math.sin(sonarU * Math.PI) * 0.85) : 0.0,
       rheostatRevX: holoCam.rheostatRevX,
