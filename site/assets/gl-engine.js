@@ -343,6 +343,8 @@
   uniform float uGalaxyBoost; // 0.0 (mix/station) .. 1.0 (cosmos / galaxy focus)
   uniform sampler2D uDensity;
   uniform vec2 uDensityScale;
+  uniform bool uShipView;
+  uniform vec4 uPatrol;
   uniform float uAspect;
   uniform float uNdcShiftX;
   out vec4 fragColor;
@@ -453,8 +455,28 @@
       float strand = noise(skyP * vec2(28.,47.) + n1*4.);
       float grain = .52 + .72*strand + .32*n1;
       vec3 glow = (.62*veil*mist + .47*ridge*core) * grain;
+      if (uShipView) {
+        // Narrow ridges follow the projected DAG. Limit diffuse light at close range.
+        float dust = .012*veil + .068*smoothstep(.045,.55,density.g);
+        glow = mix(vec3(.76,.84,.88),vec3(.96,.89,.76),tint.y) * dust * (.64+.44*strand);
+      }
       if (uTheme > .5) glow = vec3(.04,.59,.29)*glow.g;
       col += glow * mix(.34, 1., uGalaxyBoost) * min(1., uGalaxyAlpha);
+    }
+
+    // Light scattered below the patrol vessel, anchored to its projected lamp.
+    if (uPatrol.z > 0.) {
+      vec2 q=(p-uPatrol.xy)/uPatrol.z;
+      float down=max(0.,-q.y);
+      float spread=.09+.21*down;
+      float shaft=exp(-q.x*q.x/(spread*spread))*smoothstep(-.3,.4,-q.y)*exp(-down*.82);
+      float rim=exp(-dot(q,q)*.65);
+      float dust=.83+.4*n1;
+      vec3 ice=uTheme>.5 ? vec3(.14,.96,.55) : vec3(.38,.78,.96);
+      vec3 key=uTheme>.5 ? ice : vec3(1.,.84,.57);
+      float line=exp(-abs(q.x)*62.)*exp(-down*.92)*smoothstep(.0,.22,-q.y);
+      float flare=exp(-abs(q.y)*94.-abs(q.x)*2.3);
+      col+=(ice*(.11*rim+.26*shaft+.16*line)+key*(.36*exp(-dot(q,q)*9.)+.51*flare))*dust*uPatrol.w;
     }
 
     // Subtle aura strictly behind the crowning Akasha Eye
@@ -483,6 +505,7 @@
   uniform vec3 uCamPos;
   uniform vec3 uFogColor;
   uniform vec3 uFloorColor;
+  uniform vec4 uSurveyPlane;
   uniform vec3 uGridColor;
   uniform vec3 uLightPos[8];
   uniform vec3 uLightCol[8];
@@ -508,6 +531,19 @@
     vec3 N = vec3(0.0, 1.0, 0.0);
     vec3 V = normalize(uCamPos - P);
     float dist = length(P.xz);
+    if(uSurveyPlane.w>0.) {
+      vec2 uv=P.xz/uSurveyPlane.xy;
+      float radius=length(uv);
+      float fade=1.-smoothstep(.72,1.17,radius);
+      float grid=gridFactor(P.xz,1.55,1.05);
+      float arc=abs(fract(radius*5.+.5)-.5)/max(fwidth(radius)*5.,.001);
+      float rings=1.-smoothstep(.1,1.1,arc);
+      float reflection=exp(-abs(P.x-uSurveyPlane.z)*1.28-abs(P.z+.7)*.41);
+      float band=exp(-abs(radius-.87)*19.);
+      float sheen=.035+.035*grid+.055*rings+.052*band+.21*reflection;
+      fragColor=vec4(uGridColor,sheen*fade*uSurveyPlane.w);
+      return;
+    }
 
     // Brushed obsidian micro-roughness texture
     float micro = sin(P.x * 3.1 + P.z * 2.3) * cos(P.x * 1.7 - P.z * 3.9) * 0.5 + 0.5;
@@ -664,6 +700,7 @@
   uniform float uSonarAlpha;
   uniform float uGenesisRadius;
   uniform float uCiLoad;
+  uniform bool uSurveyHull;
   out vec4 fragColor;
 
   void main() {
@@ -812,6 +849,15 @@
       }
     }
 
+    if (uSurveyHull && uTheme < .5 && vMat < 2.5) {
+      vec3 R=reflect(-V,N);
+      float strip=exp(-abs(R.y-.35*R.x-.34)*13.);
+      float baseLight=.31+.63*diffKey+.14*diffRim;
+      col*=vec3(.64,.9,1.12)*baseLight;
+      col+=vec3(.32,.73,1.)*(.32*strip+.27*sharpFresnel);
+      col+=vec3(.91,.67,.34)*pow(max(0.,-R.y),18.)*.16;
+    }
+
     if (uGenesisRadius < 40.0) {
       // Blueprint-to-Crystal Holographic Materialization Wave sweeping outward from Lean Core!
       float rScan = length(vWorldPos.xz - vec2(0.0, -0.45));
@@ -913,6 +959,17 @@
     fragColor = vec4(uAccent * (0.95 + 0.35 * edge), a);
   }`;
 
+  // Same radial expansion for nodes and both ends of every dependency.
+  const SURVEY_LENS = `
+    uniform vec4 uLens[9];
+    float surveyLens(inout vec3 p,int slot) {
+      vec4 lens=uLens[slot];
+      if(slot==0 || lens.w<=0.) return 0.;
+      vec3 delta=p-lens.xyz;
+      float k=1./(1.+length(delta)/lens.w);
+      p+=delta*(4.*k);
+      return k;
+    }`;
   const STAR_VS = `#version 300 es
   precision highp float;
   layout(location=0) in vec3 aPos;
@@ -937,6 +994,7 @@
   uniform float uGrowthDetail[9];
   uniform float uDensityDiameter;
   uniform float uSurveyDepth;
+  ${SURVEY_LENS}
   out vec3 vCol;
   out float vAlpha;
   out float vKind;
@@ -947,6 +1005,7 @@
     vec4 g = uGather[gi];
     // Use the same world transform as the edge endpoints and CPU hit projections.
     vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
+    float focus=surveyLens(wp,gi);
     vec4 clip = uViewProj * vec4(wp, 1.0);
     gl_Position = clip;
     float perspective = uSurveyDepth > 0. ? clamp(pow(uSurveyDepth/max(.35,clip.w),1.45),.36,1.95) : 1.;
@@ -958,7 +1017,7 @@
       float weight = mix(.48, 1., aAlpha) * (gi == 8 ? .25 : 1.);
       vAlpha = weight * (1.+1.8*nearField) * genMask * uGatherAlpha[gi] * (1. - .72*uGrowthDetail[gi]);
       if (uSurveyDepth > 0.) {
-        gl_PointSize *= .56;
+          gl_PointSize *= .34;
         vAlpha *= .63;
       }
       vCol = vec3(.5+.49*cos(float(gi)*2.4 + aGen*1.8), smoothstep(.4,.98,aGen), 0.);
@@ -996,15 +1055,26 @@
     // For the magnified galaxy, separate the stars by reducing their diffuse
     // cloud layers before bloom. Compact star cores keep the topology legible.
     float detail = uGrowthDetail[gi];
+    if(uLens[0].w>0. && gi>0) {
+      float overview = smoothstep(7.,15.,clip.w);
+      gl_PointSize *= .68+.23*overview+.94*focus;
+      vAlpha *= isCloud>.5 ? .045 : .73+.26*overview+1.26*focus;
+      if (isCloud<.5 && vAlpha>0.) {
+        float nearStar = 1.-smoothstep(3.,10.,clip.w);
+        gl_PointSize = max(gl_PointSize,(1.+nearStar*4.6)*uDpr);
+        vAlpha = max(vAlpha, .91*nearStar*uGatherAlpha[gi]);
+      }
+    }
     vAlpha *= mix(1.0, isCloud > 0.5 ? 0.055 : (isLantern > 0.5 ? 0.38 : 0.80), detail);
     gl_PointSize *= mix(1.0, isCloud > 0.5 ? 0.85 : 0.79, detail);
     if (uSurveyDepth > 0.) {
       // Keep nearby stars distinct as the camera passes through their cloud.
       float local = 1. - smoothstep(.02, .40, abs(clip.w/uSurveyDepth - 1.));
       if (isCloud > .5) {
-        vAlpha *= .15;
+        vAlpha *= .08;
       } else if (vAlpha > 0.) {
-        gl_PointSize = clamp(gl_PointSize * (.29 + .055*local), 1.9*uDpr, 10.*uDpr);
+        float closePass = 1. - smoothstep(4.,7.,uSurveyDepth);
+        gl_PointSize = clamp(gl_PointSize * (.29 + .055*local + .22*closePass), (1.9+closePass)*uDpr, 10.*uDpr);
         vAlpha = clamp(vAlpha * (.62 + .86*local), .22, .98);
         vCol = mix(vCol, vec3(.80, .90, 1.), .30);
       }
@@ -1110,12 +1180,14 @@
   uniform vec3 uGatherPivot[9];
   uniform mat3 uGatherBasis[9];
   uniform float uGatherAlpha[9];
+  ${SURVEY_LENS}
   out vec3 vCol;
   out float vAlpha;
   void main() {
     int gi = clamp(int(aSlot + 0.5), 0, 8);
     vec4 g = uGather[gi];
     vec3 wp = uGatherPivot[gi] + uGatherBasis[gi] * (aPos - uGatherPivot[gi]) * g.w + g.xyz;
+    surveyLens(wp,gi);
     gl_Position = uViewProj * uModel * vec4(wp, 1.0);
     float genMask = aGen < 0.0 ? 1.0 : smoothstep(aGen - 0.03, aGen + 0.06, uGenesisCut);
     float edgeBoost = aGen < 0.0 ? 1.0 : mix(1.0, 1.38, uGalaxyBoost);
@@ -1490,7 +1562,9 @@
         berths: model.berths.length ? solid(model.berths, 48) : null
       });
       g.tower = hullMeshes(Lean4HumanFrontier.tower());
-      g.craft = hullMeshes(Lean4HumanFrontier.craft());
+      const cell=Lean4HumanFrontier.craft();
+      g.craft = hullMeshes(cell);
+      g.cellRadius=cell.stern;
       g.hullMeshes = hullMeshes;
     }
 
@@ -1796,6 +1870,32 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ringVerts), gl.STATIC_DRAW);
     g.celestialRings = { vbo: celestialRingVbo, count: ringVerts.length / 7 };
 
+    // Survey meridian in unit coordinates, scaled to the live field at draw time.
+    const dialVertices=[];
+    const ice=[.47,.84,1],brass=[1,.79,.46];
+    const mark=(a,r,y,rgb,alpha)=>dialVertices.push(Math.sin(a)*r,y,-Math.cos(a)*r,...rgb,alpha);
+    for(let i=0;i<480;i++) {
+      const step=Math.PI/240,a=i*step;
+      const light=.64-.24*Math.cos(a);
+      const segment=(r,y,opacity,color=ice)=>{
+        mark(a,r,y,color,opacity*light);
+        mark(a+step,r,y,color,opacity*light);
+      };
+      segment(1,0,.6);
+      segment(1,-.11,.24);
+      if(i%40<27)segment(.977,0,.31);
+      if(i%40<6)segment(1.007,0,.9,i%80<6?brass:ice);
+      if(i%2===0) {
+        const major=i%20===0, color=major?brass:ice;
+        mark(a,1.013,0,color,major?.92:.39);
+        mark(a,major?1.05:i%10===0?1.035:1.024,0,color,major?.92:.39);
+      }
+    }
+    const dialVbo=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,dialVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dialVertices),gl.STATIC_DRAW);
+    g.surveyDial={vbo:dialVbo,count:dialVertices.length/7};
+
     // Full-screen Post Quad
     const quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -1915,6 +2015,7 @@
       this.gatherPivot = new Float32Array(27);
       this.gatherBasis = new Float32Array(81);
       this.gatherAlpha = new Float32Array(9);
+      this.surveyLens = new Float32Array(36);
       this.growthDetail = new Float32Array(9);
       this.setGather([]);
     }
@@ -1925,6 +2026,7 @@
       this.gatherPivot.fill(0);
       this.gatherBasis.fill(0);
       this.gatherAlpha.fill(1);
+      this.surveyLens.fill(0);
       for (let i = 0; i < 9; i++) {
         this.gatherVec[i * 4 + 3] = 1;
         for (let j=0;j<3;j++) this.gatherBasis[i*9+j*4] = 1;
@@ -1937,6 +2039,10 @@
         if (e.basis) this.gatherBasis.set(e.basis,slot*9);
         else if (e.stretch) for (let j=0;j<3;j++) this.gatherBasis[slot*9+j*4] = e.stretch[j];
         this.gatherAlpha[slot] = e.alpha;
+        if(e.lens) {
+          this.surveyLens.set(e.lens,slot*4);
+          this.surveyLens[3]=1;
+        }
       }
     }
 
@@ -1945,7 +2051,11 @@
       if (!(slot >= 1 && slot <= 8)) return p;
       const g = this.gatherVec, q = this.gatherPivot, m = this.gatherBasis, o = slot * 4, b = slot * 3, k = slot * 9;
       const x=p[0]-q[b], y=p[1]-q[b+1], z=p[2]-q[b+2];
-      return [0,1,2].map(i=>q[b+i]+(m[k+i]*x+m[k+3+i]*y+m[k+6+i]*z)*g[o+3]+g[o+i]);
+      const point=[0,1,2].map(i=>q[b+i]+(m[k+i]*x+m[k+3+i]*y+m[k+6+i]*z)*g[o+3]+g[o+i]);
+      const lens=this.surveyLens;
+      if(!lens[o+3])return point;
+      const d=Math.hypot(point[0]-lens[o],point[1]-lens[o+1],point[2]-lens[o+2]);
+      return point.map((v,i)=>v+(v-lens[o+i])*4/(1+d/lens[o+3]));
     }
 
     bindGather(prog) {
@@ -1954,6 +2064,7 @@
       gl.uniform3fv(prog.u.uGatherPivot, this.gatherPivot);
       gl.uniformMatrix3fv(prog.u.uGatherBasis, false, this.gatherBasis);
       gl.uniform1fv(prog.u.uGatherAlpha, this.gatherAlpha);
+      gl.uniform4fv(prog.u.uLens, this.surveyLens);
       if (prog === this.starProg) gl.uniform1fv(prog.u.uGrowthDetail, this.growthDetail);
     }
 
@@ -2411,7 +2522,7 @@
       return [0, 1, 2].map(i => m[i] * local[0] + m[4 + i] * local[1] + m[8 + i] * local[2] + m[12 + i]);
     }
 
-    drawMesh(mesh, modelMat, accent, active, running, themeIdx, t, edgeAlpha, stationAlpha, genesisRadius = 99.0) {
+    drawMesh(mesh, modelMat, accent, active, running, themeIdx, t, edgeAlpha, stationAlpha, genesisRadius = 99.0, surveyHull = false) {
       if (stationAlpha < 0.02) return;
       const gl = this.gl;
       const pp = this.pbrProg;
@@ -2427,6 +2538,7 @@
       gl.uniform1f(pp.u.uTime, t);
       gl.uniform1f(pp.u.uStationAlpha, stationAlpha);
       gl.uniform1f(pp.u.uGenesisRadius, genesisRadius);
+      gl.uniform1i(pp.u.uSurveyHull, surveyHull ? 1 : 0);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
       gl.disableVertexAttribArray(3);
@@ -2530,7 +2642,8 @@
         gl.uniformMatrix4fv(sp.u.uViewProj, false, this.viewProj);
         gl.uniform1f(sp.u.uDensityDiameter, densityDiameter);
         gl.uniform1f(sp.u.uSurveyDepth, vessel?.surveyDepth || 0);
-        gl.uniform1f(sp.u.uDpr, this.dpr);
+        const panorama = params.shipView && vessel?.target.module;
+        gl.uniform1f(sp.u.uDpr, this.dpr * (panorama ? (this.cssW < 680 ? .54 : .76) : 1));
         gl.uniform1f(sp.u.uAlphaMul, Math.min(1.12, ringVis));
         gl.uniform1f(sp.u.uTime, tAnim);
         gl.uniform1f(sp.u.uGenesisCut, genesisCut);
@@ -2564,7 +2677,7 @@
         gl.disable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
-        drawStarBuffer(Math.min(34, densityH * .125));
+        drawStarBuffer(Math.min(34, densityH * (params.surveyOrbit ? .084 : .125)));
         gl.uniform1f(this.starProg.u.uDensityDiameter, 0);
       }
 
@@ -2584,6 +2697,11 @@
         gl.bindTexture(gl.TEXTURE_2D, this.bloomA.tex);
         gl.uniform1i(sk.u.uDensity, 0);
         gl.uniform2f(sk.u.uDensityScale, densityW / this.bloomA.w, densityH / this.bloomA.h);
+        gl.uniform1i(sk.u.uShipView, params.shipView ? 1 : 0);
+        const lamp=params.surveyOrbit && vessel && this.project(...vessel.lamp);
+        if(lamp)gl.uniform4f(sk.u.uPatrol,(lamp.x-.5*this.cssW)/this.cssH,.5-lamp.y/this.cssH,
+          lamp.s*vessel.scale*vessel.stern/this.cssH,params.surveyOrbit.visibility);
+        else gl.uniform4f(sk.u.uPatrol,0,0,0,0);
         gl.uniform1f(sk.u.uTheme, themeIdx);
         gl.uniform1f(sk.u.uTime, tAnim);
         gl.uniform1f(sk.u.uYaw, this.yaw);
@@ -2648,7 +2766,9 @@
       // CRITICAL: Never draw the floor when stationAlpha is faded out (Cosmos) OR camera is near/below y = -1.35,
       // and disable depthMask whenever floor is translucent so it can NEVER occlude the 3D scene into a black screen!
       const camAboveFloor = Math.max(0.0, Math.min(1.0, (this.camPos[1] + 1.15) / 0.85));
-      const floorAlpha = (stationAlpha > 0.06) ? (stationAlpha * camAboveFloor) : 0.0;
+      const dial=params.surveyOrbit;
+      const projection=dial?.visibility && !isLight ? dial.visibility*camAboveFloor : 0;
+      const floorAlpha = projection ? projection*.5 : (stationAlpha > 0.06) ? (stationAlpha * camAboveFloor) : 0.0;
       if (floorAlpha > 0.02) {
         if (floorAlpha < 0.96) gl.depthMask(false);
         const fp = this.floorProg;
@@ -2657,6 +2777,8 @@
         gl.uniform3fv(fp.u.uCamPos, this.camPos);
         gl.uniform3fv(fp.u.uFogColor, this.fogColor);
         gl.uniform3fv(fp.u.uFloorColor, floorCol);
+        if(projection)gl.uniform4f(fp.u.uSurveyPlane,dial.rx*1.1,dial.rz,vessel.lamp[0],projection);
+        else gl.uniform4f(fp.u.uSurveyPlane,0,0,0,0);
         gl.uniform3fv(fp.u.uGridColor, gridCol);
         gl.uniform3fv(fp.u.uLightPos, lPos);
         gl.uniform3fv(fp.u.uLightCol, lCol);
@@ -2844,14 +2966,18 @@
           // The mothership and the craft use the station's own tints, panel edges and emissive gold.
           const drawHull = (hull, alpha, active) => {
             for (const { mesh, tint } of hull.parts) {
-              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.26 : 0.16, alpha, 99.0);
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? .26 : params.surveyOrbit ? .18 : .16, alpha, 99.0, !!params.surveyOrbit);
             }
             this.drawMesh(hull.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
             if (hull.berths) this.drawMesh(hull.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
           };
           if (vessel && vessel.alpha > 0.03 && this.vesselMesh) {
             this.aimMatrix(this.modelMat, vessel.pos, vessel.dir, vessel.roll, vessel.scale);
-            drawHull(this.vesselMesh, vessel.alpha, 0.55);
+            drawHull(this.vesselMesh, vessel.alpha, params.surveyOrbit ? .82 : .55);
+            for (const probe of vessel.probes || []) {
+              this.aimMatrix(this.modelMat,probe.pos,probe.dir,probe.bank,probe.scale/this.geo.cellRadius);
+              drawHull(this.geo.craft,probe.alpha,probe.active?.9:.18);
+            }
           }
           for (const c of craft) {
             this.aimMatrix(this.modelMat, c.pos, c.dir, c.spin, c.scale);
@@ -2977,14 +3103,16 @@
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
           // Sacred counter-rotating 3D Astrolabe Meridian Rings framing the orbital galaxy plane
-          if (!params.shipView && !galaxyFocused && this.geo.celestialRings && this.geo.celestialRings.count > 0) {
+          if ((params.surveyOrbit || (!params.shipView && !galaxyFocused)) && this.geo.celestialRings?.count) {
             if (!isLight) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
             const dl = this.dagLineProg;
             gl.useProgram(dl.p);
-            M4.compose(this.modelMat, 0, 0, 0, 0, tAnim * 0.018, 0, 1, 1, 1);
+            const orbit=params.surveyOrbit;
+            if(orbit) M4.compose(this.modelMat,0,-.68,.32,.08,0,.105,orbit.rx/9.5,.45,orbit.rz/10.5);
+            else M4.compose(this.modelMat, 0, 0, 0, 0, tAnim * 0.018, 0, 1, 1, 1);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
             gl.uniformMatrix4fv(dl.u.uModel, false, this.modelMat);
-            gl.uniform1f(dl.u.uAlphaMul, ringVis * (isLight ? 0.36 : (0.76 - galaxyBoost * 0.24)));
+            gl.uniform1f(dl.u.uAlphaMul, ringVis * (isLight ? 0.36 : orbit ? .96 : (0.76 - galaxyBoost * 0.24)));
             gl.uniform1f(dl.u.uGenesisCut, 1.05);
             gl.uniform1f(dl.u.uGalaxyBoost, 0.0);
             gl.uniform1f(dl.u.uTheme, themeIdx);
@@ -2998,6 +3126,17 @@
             gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
             gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
             gl.drawArrays(gl.LINES, 0, this.geo.celestialRings.count);
+            if(orbit?.visibility>0) {
+              const compact=this.cssW<680;
+              M4.compose(this.modelMat,0,.23,-.36,.035,0,.035,orbit.rx*(compact?1.09:1.12),1,orbit.rz*(compact?1.03:1.11));
+              gl.uniformMatrix4fv(dl.u.uModel,false,this.modelMat);
+              gl.uniform1f(dl.u.uAlphaMul,ringVis*orbit.visibility*(isLight?.48:1));
+              gl.bindBuffer(gl.ARRAY_BUFFER,this.geo.surveyDial.vbo);
+              gl.vertexAttribPointer(0,3,gl.FLOAT,false,28,0);
+              gl.vertexAttribPointer(1,3,gl.FLOAT,false,28,12);
+              gl.vertexAttribPointer(2,1,gl.FLOAT,false,28,24);
+              gl.drawArrays(gl.LINES,0,this.geo.surveyDial.count);
+            }
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           }
 
@@ -3031,7 +3170,7 @@
             gl.useProgram(dl.p);
             gl.uniformMatrix4fv(dl.u.uViewProj, false, this.viewProj);
             gl.uniformMatrix4fv(dl.u.uModel, false, this.identityMat);
-            gl.uniform1f(dl.u.uAlphaMul, Math.min(1.08, ringVis));
+            gl.uniform1f(dl.u.uAlphaMul, Math.min(1.08, ringVis)*(params.surveyOrbit ? 1-.54*params.surveyOrbit.visibility : 1));
             gl.uniform1f(dl.u.uGenesisCut, genesisCut);
             gl.uniform1f(dl.u.uGalaxyBoost, galaxyBoost);
             gl.uniform1f(dl.u.uTheme, themeIdx);

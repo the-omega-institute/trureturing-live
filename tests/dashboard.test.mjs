@@ -1716,6 +1716,106 @@ test('a Mathesis paper opens its original topic and its version-pinned source', 
   } finally { dom.window.close(); }
 });
 
+test('Ship clicks zoom progressively and Back restores the previous node and scale', async () => {
+  const {dom,win,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    const v=scene.shipView, a={kind:'star',cid:2,idx:1}, b={kind:'star',cid:2,idx:2};
+    win.focusShip(a);
+    const first=v.zoom;
+    win.focusShip(a);
+    assert.ok(v.zoom<first);
+    const second=v.zoom;
+    win.focusShip(b);
+    assert.ok(v.zoom<second);
+    assert.equal(v.focus,b);
+    win.stepBackShip();
+    assert.equal(v.focus,a);
+    assert.equal(v.zoom,second);
+    win.stepBackShip();
+    assert.equal(v.zoom,first);
+    win.stepBackShip();
+    assert.equal(v.zoom,1);
+    assert.equal(v.focus,null);
+  } finally {dom.window.close();}
+});
+
+test('Ship focus resets on zoom out and on re-entry', async () => {
+  const {dom,win,scene}=await boot();
+  try {
+    win.applyLayer('ship');
+    const node={kind:'field',cid:2};
+    win.focusShip(node);
+    assert.equal(scene.shipView.focus,node);
+    assert.ok(scene.shipView.zoom<1);
+    win.zoomShip(3);
+    assert.equal(scene.shipView.focus,null);
+    win.focusShip(node);
+    win.applyLayer('station');
+    win.applyLayer('ship');
+    assert.equal(scene.shipView.focus,null);
+    assert.equal(scene.shipView.zoom,1);
+  } finally {dom.window.close();}
+});
+
+test('Lean4Human keeps imports and their Mathlib source pinned to the selected release',async()=>{
+  const {dom,win,doc}=await boot();
+  try {
+    assert.equal(doc.querySelector('button[data-layer="ship"]').textContent,'Lean4Human');
+    const commit='a'.repeat(40),rev='b'.repeat(40);
+    const header=['/- digest: A verified result. -/','module','-- import D5.Comment',
+      'import Mathlib.Tactic.Ring','import Mathlib.NumberTheory.Bertrand','public import D5.S3.Base',
+      'namespace Example','import D5.Late'].join('\n');
+    assert.equal(win.surveyHeader(header).digest,'A verified result.');
+    win.fetch=async url=>({ok:true,text:async()=>header,json:async()=>({packages:[
+      {name:'mathlib',url:'https://github.com/leanprover-community/mathlib4',rev}]})});
+    const imports=win.directSurveyImports({module:'D5/S3/Test',commit});
+    await settle();
+    assert.deepEqual([...imports],['D5/S3/Base','Mathlib/NumberTheory/Bertrand','Mathlib/Tactic/Ring']);
+    assert.equal(win.galaxyNodeSourceUrl('Mathlib/NumberTheory/Bertrand',commit),
+      'https://github.com/leanprover-community/mathlib4/blob/'+rev+'/Mathlib/NumberTheory/Bertrand.lean');
+    assert.equal(win.galaxyNodeSourceUrl('Mathlib/NumberTheory/Bertrand','c'.repeat(40)),null);
+  } finally {dom.window.close();}
+});
+
+test('Ship checks resolve exact live revisions without the commit API',async()=>{
+  const feed=live(),repository='the-omega-institute/trureturing',commit='a'.repeat(40);
+  feed.organization.observed_at=new Date().toISOString();
+  feed.focus_runs={[repository]:{runs:[{repository,status:'in_progress',head_sha:commit}]}};
+  const {dom,win,scene}=await boot({live:feed});
+  try {
+    scene.truthGrowth.recentSprouts=[
+      {module:'D5/A',commit},{module:'D5/B',commit,preview:true},{module:'D5/C',commit:'b'.repeat(40)}
+    ];
+    let calls=0;
+    win.fetch=async()=>{calls++;return {ok:false};};
+    assert.deepEqual([...win.checkedModules()[0]],['D5/A']);
+    assert.equal(calls,0);
+  } finally {dom.window.close();}
+});
+
+test('Ship checks use only running, pinned revisions and non-removed Lean paths',async()=>{
+  const feed=live(),repo='the-omega-institute/trureturing',sha='a'.repeat(40);
+  const run={repository:repo,status:'in_progress',head_sha:sha};
+  feed.organization.observed_at=new Date().toISOString();
+  feed.focus_runs={[repo]:{runs:[run,run,{...run,status:'completed',head_sha:'b'.repeat(40)},
+    {...run,head_sha:'main'},{...run,repository:'other',head_sha:'c'.repeat(40)}]}};
+  const {dom,win}=await boot({live:feed});
+  try {
+    const urls=[];
+    win.fetch=async url=>{
+      urls.push(url);
+      return {ok:true,json:async()=>({sha,files:[{filename:'D5/S3/A.lean'},
+        {filename:'D5/B.lean',status:'removed'},{filename:'D5/C.md'}]})};
+    };
+    win.checkedModules();
+    await settle();
+    const sets=win.checkedModules();
+    assert.deepEqual(urls,['https://api.github.com/repos/'+repo+'/commits/'+sha]);
+    assert.deepEqual([...sets[0]],['D5/S3/A']);
+  } finally {dom.window.close();}
+});
+
 test('Cosmos restores the station orbital positions after tracking the ship', async () => {
   const {win,dom,scene,doc} = await boot();
   try {
@@ -2036,7 +2136,7 @@ test('Ship publishes current-camera hits, enters the real cluster and returns to
     doc.querySelector('#survey-stage').click();
     assert.equal(truthGrowth.manualFocus.cid,3);
     assert.equal(win.followingShip(),false);
-    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/飞船/);
+    assert.match(doc.querySelector('#galaxy-back-btn').textContent,/返回全景/);
     win.pauseSurveyClock(nav,200,true);
     win.pauseSurveyClock(nav,4200,true);
     win.pauseSurveyClock(nav,10200,false);
