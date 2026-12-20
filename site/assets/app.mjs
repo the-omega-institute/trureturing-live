@@ -6679,7 +6679,21 @@ function drawSurveyImports(ctx,source,imports,width,height,ink) {
     ctx.stroke();
     const light=project(curve.getPoint(t));
     ctx.fillStyle=rgba(ink,.96);
-    if(light){ctx.beginPath();ctx.arc(light.x,light.y,1.55*depth,0,Math.PI*2);ctx.fill();}
+    if(light && !state.quiet && !reduced) {
+      const tail=project(curve.getPoint(Math.max(0,t-.105)));
+      if(tail) {
+        const streak=ctx.createLinearGradient(tail.x,tail.y,light.x,light.y);
+        streak.addColorStop(0,rgba(ink,0));
+        streak.addColorStop(1,rgba(ink,.91));
+        ctx.save();
+        ctx.strokeStyle=streak;
+        ctx.lineWidth=depth*1.9;
+        ctx.shadowBlur=5;ctx.shadowColor=rgba(ink,.8);
+        ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(light.x,light.y);ctx.stroke();
+        ctx.beginPath();ctx.arc(light.x,light.y,1.55*depth,0,Math.PI*2);ctx.fill();
+        ctx.restore();
+      }
+    }
     ctx.shadowColor=rgba(ink,.95);ctx.shadowBlur=8;
     ctx.beginPath();ctx.arc(p.x,p.y,(compact?2.8:3.6)*depth,0,Math.PI*2);ctx.fill();
     ctx.shadowBlur=0;
@@ -10607,6 +10621,16 @@ function drawLiveModule(gl,ctx,width,pose,themeIdx,time) {
   for(let i=0;i<4;i++){
     const t=i*Math.PI/2+shipView.clock*.26;
     ctx.beginPath();ctx.arc(p.x,p.y,14+flash*24,t,t+1.02);ctx.stroke();
+  }
+  if(focus?.module===target.module) {
+    ctx.translate(p.x,p.y);
+    ctx.shadowBlur=0;
+    for(let i=0;i<32;i++){
+      ctx.rotate(Math.PI/16);
+      const major=i%8===7;
+      ctx.globalAlpha=major?.93:.41;
+      ctx.beginPath();ctx.moveTo(19,0);ctx.lineTo(major?25:21,0);ctx.stroke();
+    }
   }
   ctx.restore();
 }

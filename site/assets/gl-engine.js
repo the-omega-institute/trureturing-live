@@ -468,13 +468,15 @@
     if (uPatrol.z > 0.) {
       vec2 q=(p-uPatrol.xy)/uPatrol.z;
       float down=max(0.,-q.y);
-      float spread=.12+.27*down;
+      float spread=.09+.21*down;
       float shaft=exp(-q.x*q.x/(spread*spread))*smoothstep(-.3,.4,-q.y)*exp(-down*.82);
       float rim=exp(-dot(q,q)*.65);
       float dust=.83+.4*n1;
       vec3 ice=uTheme>.5 ? vec3(.14,.96,.55) : vec3(.38,.78,.96);
       vec3 key=uTheme>.5 ? ice : vec3(1.,.84,.57);
-      col+=(ice*(.084*rim+.21*shaft)+key*.24*exp(-dot(q,q)*9.))*dust*uPatrol.w;
+      float line=exp(-abs(q.x)*62.)*exp(-down*.92)*smoothstep(.0,.22,-q.y);
+      float flare=exp(-abs(q.y)*94.-abs(q.x)*2.3);
+      col+=(ice*(.11*rim+.26*shaft+.16*line)+key*(.36*exp(-dot(q,q)*9.)+.51*flare))*dust*uPatrol.w;
     }
 
     // Subtle aura strictly behind the crowning Akasha Eye
@@ -503,6 +505,7 @@
   uniform vec3 uCamPos;
   uniform vec3 uFogColor;
   uniform vec3 uFloorColor;
+  uniform vec4 uSurveyPlane;
   uniform vec3 uGridColor;
   uniform vec3 uLightPos[8];
   uniform vec3 uLightCol[8];
@@ -528,6 +531,19 @@
     vec3 N = vec3(0.0, 1.0, 0.0);
     vec3 V = normalize(uCamPos - P);
     float dist = length(P.xz);
+    if(uSurveyPlane.w>0.) {
+      vec2 uv=P.xz/uSurveyPlane.xy;
+      float radius=length(uv);
+      float fade=1.-smoothstep(.72,1.17,radius);
+      float grid=gridFactor(P.xz,1.55,1.05);
+      float arc=abs(fract(radius*5.+.5)-.5)/max(fwidth(radius)*5.,.001);
+      float rings=1.-smoothstep(.1,1.1,arc);
+      float reflection=exp(-abs(P.x-uSurveyPlane.z)*1.28-abs(P.z+.7)*.41);
+      float band=exp(-abs(radius-.87)*19.);
+      float sheen=.035+.035*grid+.055*rings+.052*band+.21*reflection;
+      fragColor=vec4(uGridColor,sheen*fade*uSurveyPlane.w);
+      return;
+    }
 
     // Brushed obsidian micro-roughness texture
     float micro = sin(P.x * 3.1 + P.z * 2.3) * cos(P.x * 1.7 - P.z * 3.9) * 0.5 + 0.5;
@@ -684,6 +700,7 @@
   uniform float uSonarAlpha;
   uniform float uGenesisRadius;
   uniform float uCiLoad;
+  uniform bool uSurveyHull;
   out vec4 fragColor;
 
   void main() {
@@ -830,6 +847,15 @@
       } else {
         col = mix(col, vec3(0.14, 0.22, 0.30), fresnel * 0.16);
       }
+    }
+
+    if (uSurveyHull && uTheme < .5 && vMat < 2.5) {
+      vec3 R=reflect(-V,N);
+      float strip=exp(-abs(R.y-.35*R.x-.34)*13.);
+      float baseLight=.31+.63*diffKey+.14*diffRim;
+      col*=vec3(.64,.9,1.12)*baseLight;
+      col+=vec3(.32,.73,1.)*(.32*strip+.27*sharpFresnel);
+      col+=vec3(.91,.67,.34)*pow(max(0.,-R.y),18.)*.16;
     }
 
     if (uGenesisRadius < 40.0) {
@@ -1844,6 +1870,32 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ringVerts), gl.STATIC_DRAW);
     g.celestialRings = { vbo: celestialRingVbo, count: ringVerts.length / 7 };
 
+    // Survey meridian in unit coordinates, scaled to the live field at draw time.
+    const dialVertices=[];
+    const ice=[.47,.84,1],brass=[1,.79,.46];
+    const mark=(a,r,y,rgb,alpha)=>dialVertices.push(Math.sin(a)*r,y,-Math.cos(a)*r,...rgb,alpha);
+    for(let i=0;i<480;i++) {
+      const step=Math.PI/240,a=i*step;
+      const light=.64-.24*Math.cos(a);
+      const segment=(r,y,opacity,color=ice)=>{
+        mark(a,r,y,color,opacity*light);
+        mark(a+step,r,y,color,opacity*light);
+      };
+      segment(1,0,.6);
+      segment(1,-.11,.24);
+      if(i%40<27)segment(.977,0,.31);
+      if(i%40<6)segment(1.007,0,.9,i%80<6?brass:ice);
+      if(i%2===0) {
+        const major=i%20===0, color=major?brass:ice;
+        mark(a,1.013,0,color,major?.92:.39);
+        mark(a,major?1.05:i%10===0?1.035:1.024,0,color,major?.92:.39);
+      }
+    }
+    const dialVbo=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,dialVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dialVertices),gl.STATIC_DRAW);
+    g.surveyDial={vbo:dialVbo,count:dialVertices.length/7};
+
     // Full-screen Post Quad
     const quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -2470,7 +2522,7 @@
       return [0, 1, 2].map(i => m[i] * local[0] + m[4 + i] * local[1] + m[8 + i] * local[2] + m[12 + i]);
     }
 
-    drawMesh(mesh, modelMat, accent, active, running, themeIdx, t, edgeAlpha, stationAlpha, genesisRadius = 99.0) {
+    drawMesh(mesh, modelMat, accent, active, running, themeIdx, t, edgeAlpha, stationAlpha, genesisRadius = 99.0, surveyHull = false) {
       if (stationAlpha < 0.02) return;
       const gl = this.gl;
       const pp = this.pbrProg;
@@ -2486,6 +2538,7 @@
       gl.uniform1f(pp.u.uTime, t);
       gl.uniform1f(pp.u.uStationAlpha, stationAlpha);
       gl.uniform1f(pp.u.uGenesisRadius, genesisRadius);
+      gl.uniform1i(pp.u.uSurveyHull, surveyHull ? 1 : 0);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
       gl.disableVertexAttribArray(3);
@@ -2713,7 +2766,9 @@
       // CRITICAL: Never draw the floor when stationAlpha is faded out (Cosmos) OR camera is near/below y = -1.35,
       // and disable depthMask whenever floor is translucent so it can NEVER occlude the 3D scene into a black screen!
       const camAboveFloor = Math.max(0.0, Math.min(1.0, (this.camPos[1] + 1.15) / 0.85));
-      const floorAlpha = (stationAlpha > 0.06) ? (stationAlpha * camAboveFloor) : 0.0;
+      const dial=params.surveyOrbit;
+      const projection=dial?.visibility && !isLight ? dial.visibility*camAboveFloor : 0;
+      const floorAlpha = projection ? projection*.5 : (stationAlpha > 0.06) ? (stationAlpha * camAboveFloor) : 0.0;
       if (floorAlpha > 0.02) {
         if (floorAlpha < 0.96) gl.depthMask(false);
         const fp = this.floorProg;
@@ -2722,6 +2777,8 @@
         gl.uniform3fv(fp.u.uCamPos, this.camPos);
         gl.uniform3fv(fp.u.uFogColor, this.fogColor);
         gl.uniform3fv(fp.u.uFloorColor, floorCol);
+        if(projection)gl.uniform4f(fp.u.uSurveyPlane,dial.rx*1.1,dial.rz,vessel.lamp[0],projection);
+        else gl.uniform4f(fp.u.uSurveyPlane,0,0,0,0);
         gl.uniform3fv(fp.u.uGridColor, gridCol);
         gl.uniform3fv(fp.u.uLightPos, lPos);
         gl.uniform3fv(fp.u.uLightCol, lCol);
@@ -2909,7 +2966,7 @@
           // The mothership and the craft use the station's own tints, panel edges and emissive gold.
           const drawHull = (hull, alpha, active) => {
             for (const { mesh, tint } of hull.parts) {
-              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? 0.26 : params.surveyOrbit ? .26 : .16, alpha, 99.0);
+              this.drawMesh(mesh, this.modelMat, this.geo.tints[tint], active, 1.0, themeIdx, tAnim, isLight ? .26 : params.surveyOrbit ? .18 : .16, alpha, 99.0, !!params.surveyOrbit);
             }
             this.drawMesh(hull.light, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
             if (hull.berths) this.drawMesh(hull.berths, this.modelMat, lamp, 1.0, 1.0, themeIdx, tAnim, 0, alpha, 99.0);
@@ -3069,6 +3126,17 @@
             gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
             gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
             gl.drawArrays(gl.LINES, 0, this.geo.celestialRings.count);
+            if(orbit?.visibility>0) {
+              const compact=this.cssW<680;
+              M4.compose(this.modelMat,0,.23,-.36,.035,0,.035,orbit.rx*(compact?1.09:1.12),1,orbit.rz*(compact?1.03:1.11));
+              gl.uniformMatrix4fv(dl.u.uModel,false,this.modelMat);
+              gl.uniform1f(dl.u.uAlphaMul,ringVis*orbit.visibility*(isLight?.48:1));
+              gl.bindBuffer(gl.ARRAY_BUFFER,this.geo.surveyDial.vbo);
+              gl.vertexAttribPointer(0,3,gl.FLOAT,false,28,0);
+              gl.vertexAttribPointer(1,3,gl.FLOAT,false,28,12);
+              gl.vertexAttribPointer(2,1,gl.FLOAT,false,28,24);
+              gl.drawArrays(gl.LINES,0,this.geo.surveyDial.count);
+            }
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           }
 
