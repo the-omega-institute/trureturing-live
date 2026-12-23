@@ -2218,3 +2218,29 @@ for (const layer of ['station', 'galaxy', 'ship']) {
     } finally { dom.window.close(); }
   });
 }
+
+test('panel toggle preserves the active department, tab and Zen preference across layers', async () => {
+  const {doc, win, dom} = await boot();
+  try {
+    const toggle = doc.querySelector('#panel-toggle');
+    const room = doc.querySelector('#research-room');
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute('aria-controls'), 'scifi-log-wall department-panel');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(toggle.getAttribute('aria-label'), '收起面板');
+    doc.querySelector('[data-brief="results"]').click();
+    toggle.click();
+    assert.ok(room.classList.contains('panels-closed'));
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(win.localStorage.getItem('trureturing-live.sidebar.v1'), 'collapsed');
+    assert.equal(doc.querySelector('#hud-zen-toggle').getAttribute('aria-pressed'), 'false');
+    win.applyLayer('galaxy');
+    doc.querySelector('[data-lang-btn="en"]').click();
+    assert.equal(toggle.getAttribute('aria-label'), 'Show panels');
+    toggle.click();
+    assert.ok(!room.classList.contains('panels-closed'));
+    assert.equal(toggle.getAttribute('aria-label'), 'Hide panels');
+    assert.equal(doc.querySelector('[data-brief="results"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(doc.querySelector('[data-department="research"]').getAttribute('aria-pressed'), 'true');
+  } finally { dom.window.close(); }
+});

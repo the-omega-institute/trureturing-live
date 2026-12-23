@@ -1954,6 +1954,11 @@ function verticalSlots(count, x, top = 126, bottom = 454) {
   return Array.from({ length: count }, (_, i) => [x, Math.round(top + i * step)]);
 }
 
+function portalSlots(count, x) {
+  // Let long translated labels use the full height when the column is crowded.
+  return count >= 4 ? verticalSlots(count, x, 92, 503) : verticalSlots(count, x, 175, 405);
+}
+
 function departmentTopicNodes(d) {
   // Pick up to 4 clean visual research/work nodes flowing out of this department
   if (d.execution === 'human') {
@@ -2138,8 +2143,8 @@ function renderDepartmentLens(d) {
   const topics = departmentTopicNodes(d);
 
   const hubXY = [590, 290];
-  const upSlots = verticalSlots(upIds.length, 76, 175, 405);
-  const downSlots = verticalSlots(downIds.length, 1122, 175, 405);
+  const upSlots = portalSlots(upIds.length, 76);
+  const downSlots = portalSlots(downIds.length, 1122);
   const seatSlots = seatSlotsFor(primarySeats.length);
   const topicSlots = verticalSlots(topics.length, 872, 128, 452);
 
@@ -7790,7 +7795,7 @@ function drawTruthDagNebula(ctx, w, h, t, isLight, isBlueprint, growthEvents, no
   const quiet = state.quiet || reduced;
   const tEff = quiet ? 4.2 : t;
   const isZenHud = $('#research-room')?.classList.contains('is-hud-zen');
-  const rightGutter = (w >= 1120 && !isZenHud) ? (w <= 1320 ? 274 : 298) : 0;
+  const rightGutter = isZenHud ? 0 : panelGutter();
   // Calm astronomical parallax (used only in legacy 2D fallback)
   const nebYaw = holoCam.yaw * 0.22;
   const nebPitch = 0.05 + (holoCam.pitch - 0.66) * 0.14;
@@ -10754,7 +10759,7 @@ function drawHolo3DFrame(dt = 0.016) {
   if (!useGL && introCinema.active) skipIntroCinema();
   const activeId = state.hovered || state.selected;
   const isZenHud = $('#research-room')?.classList.contains('is-hud-zen');
-  const rightGutter = (w >= 1120 && !isZenHud && !state.focused) ? (w <= 1320 ? 274 : 298) : 0;
+  const rightGutter = isZenHud || state.focused ? 0 : panelGutter();
   const preset = LAYER_PRESETS[state.layer] || LAYER_PRESETS.station;
 
   // Smooth damped 3D camera choreography (3-Strata Layer Transitions + Igloo fly-in + Active Theory parallax!)
@@ -13469,9 +13474,68 @@ for (const lookBtn of document.querySelectorAll('[data-look]')) {
   });
 }
 
+// The two side panels share a preference independent of the per-layer Zen controls.
+const panelToggle = $('#panel-toggle');
+const panelKey = 'trureturing-live.sidebar.v1';
+const sideLayout = matchMedia('(min-width: 981px) and (orientation: landscape)');
+let panelsClosed = false;
+let panelWidth = 0;
+
+function syncPanelToggle() {
+  const label = panelsClosed ? L('展开面板', 'Show panels') : L('收起面板', 'Hide panels');
+  $('#research-room').classList.toggle('panels-closed', panelsClosed);
+  panelToggle.setAttribute('aria-expanded', String(!panelsClosed));
+  panelToggle.setAttribute('aria-label', label);
+  panelToggle.title = label;
+  panelToggle.querySelector('span').textContent = label;
+}
+
+function panelGutter() {
+  return sideLayout.matches && !panelsClosed ? panelWidth : 0;
+}
+
+function initPanelToggle() {
+  const panel = $('#scifi-log-wall');
+  const storageWarning = error => console.warn('Sidebar storage unavailable', crypto.randomUUID?.() || Date.now(), error.message);
+  try {
+    panelsClosed = localStorage.getItem(panelKey) === 'collapsed';
+  } catch (error) { storageWarning(error); }
+  syncPanelToggle();
+
+  // Cache the panel width and its right margin outside the animation loop.
+  const measure = () => {
+    if (sideLayout.matches && panel.offsetWidth) {
+      panelWidth = panel.offsetWidth + (parseFloat(getComputedStyle(panel).right) || 0);
+    }
+  };
+  const toggle = () => {
+    panelsClosed = !panelsClosed;
+    syncPanelToggle();
+    measure();
+    try {
+      localStorage.setItem(panelKey, panelsClosed ? 'collapsed' : 'open');
+    } catch (error) { storageWarning(error); }
+  };
+  panelToggle.addEventListener('click', toggle);
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+  if (observer) observer.observe(panel);
+  else window.addEventListener('resize', measure);
+  sideLayout.addEventListener?.('change', measure);
+  measure();
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    observer?.disconnect();
+    window.removeEventListener('resize', measure);
+    sideLayout.removeEventListener?.('change', measure);
+    panelToggle.removeEventListener('click', toggle);
+  });
+}
+initPanelToggle();
+
 function applyLanguage(code) {
   const api = i18n();
   if (api) api.setLang(code);
+  syncPanelToggle();
   renderVesselCta();
   refreshVesselCard();
   renderHealth();
@@ -14099,6 +14163,7 @@ function initNyxDraggable(el) {
         localStorage.setItem(NYX_POS_STORAGE_KEY, JSON.stringify({ x: curX, y: curY }));
       } catch {}
     }
+    el.toggleAttribute('data-nyx-custom', hasCustomPos);
   };
 
   const syncQuadrant = () => {
