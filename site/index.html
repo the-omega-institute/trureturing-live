@@ -11,13 +11,13 @@
   <!-- The 3D scene's data starts downloading with the page, alongside the scripts that draw it. -->
   <link rel="preload" href="data/truth-nebula.v1.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="data/lean4human.v1.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="stylesheet" href="assets/app.css?v=orbit18">
+  <link rel="stylesheet" href="assets/app.css?v=orbit19">
   <script defer src="assets/i18n.js?v=leanflight2"></script>
-  <script defer src="assets/station-models.js?v=4"></script>
+  <script defer src="assets/station-models.js?v=5"></script>
   <script defer src="assets/frontier.js?v=route10"></script>
   <script defer src="assets/three-curves.js"></script>
-  <script defer src="assets/gl-engine.js?v=orbit20"></script>
-  <script type="module" src="assets/app.mjs?v=orbit25"></script>
+  <script defer src="assets/gl-engine.js?v=orbit21"></script>
+  <script type="module" src="assets/app.mjs?v=orbit26"></script>
   <script defer src="assets/nyx-widget.js?v=0.2.4"></script>
 </head>
 <body>
@@ -259,7 +259,7 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
 
           <div class="dept-zoom-stage" id="dept-zoom-stage">
             <div class="dept-zoom-canvas" id="dept-zoom-canvas">
-              <svg id="lens-map-svg" viewBox="0 0 1200 580" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+              <svg id="lens-map-svg" viewBox="0 0 1200 580" preserveAspectRatio="none" aria-hidden="true"></svg>
               <div id="lens-upstream" class="map-portal-col map-portal-left" aria-label="Upstream departments" data-i18n-aria="upstream_label"></div>
               <div id="lens-agents" class="map-seat-layer" aria-label="Parallel work channels" data-i18n-aria="channels_label"></div>
               <div id="lens-hub" class="map-hub-node" aria-hidden="true"></div>
@@ -283,7 +283,14 @@ Keep moving: A quiet continuation is still your turn as docent. Begin with a new
         </div>
       </div>
 
-      <!-- Left High-Speed Sci-Fi Tactical Intel Wall (Synced to 3D Spoke Comet Flares!) -->
+      <button type="button" id="panel-toggle" aria-controls="scifi-log-wall department-panel" aria-expanded="true">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="M15 4v16"/>
+          <path class="panel-chevron" d="m7 9 3 3-3 3"/>
+        </svg>
+        <span>Hide panels</span>
+      </button>
       <aside class="scifi-log-wall" id="scifi-log-wall" aria-label="Live research dispatch" data-i18n-aria="dispatch_label">
         <div class="log-wall-head">
           <div class="log-wall-title">

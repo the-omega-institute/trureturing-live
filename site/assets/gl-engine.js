@@ -443,6 +443,38 @@
     float n1 = fbm(skyP * 1.85 + vec2(uTime * 0.003, 0.0));
     vec3 depthTint = uTheme > 0.5 ? vec3(0.000, 0.028, 0.010) : vec3(0.024, 0.048, 0.084);
     col += depthTint * (n1 * 0.22) * smoothstep(0.15, 0.85, vUv.y) * (1.0 - uGalaxyBoost * 0.45);
+    if (uTheme < .5) {
+      // Depth in the existing sky pass. No extra landmark or particle IDs.
+      float cx = p.x + .5*uAspect*uNdcShiftX;
+      vec2 field = skyP * vec2(3.4, 6.4);
+      float cloud = fbm(field + 3.2*n1);
+      float dust = fbm(field*4.8 + 3.1*cloud);
+      float wisp = noise(field*26.0+4.5*dust);
+      float gas = max(0., .85*cloud+.44*dust+.13*wisp-.35);
+      float axis = p.y + .33*cx - .15 + .26*(n1-.5) + .14*(cloud-.5) + .035*(dust-.5);
+      float veil = exp(-abs(axis)*13.);
+      float lane = exp(-abs(axis-.039)*43.) * smoothstep(.24,.70,dust);
+      vec3 scatter = mix(vec3(.108,.18,.32),vec3(.12,.31,.36),smoothstep(.06,.66,-cx));
+      scatter = mix(scatter,vec3(.42,.20,.105),smoothstep(.05,.52,cx));
+      col += scatter * gas * (.048+veil*1.04) * (1.-.97*lane) * (1.-.65*uGalaxyBoost);
+      // Fine dust in the distant band, below the luminance of data nodes.
+      vec2 cell = skyP*87.;
+      vec2 seed = floor(cell);
+      float magnitude = hash(seed);
+      vec2 speck = fract(cell)-.12-.76*vec2(hash(seed+3.),hash(seed+39.));
+      float scatterDust = exp(-dot(speck,speck)*184.)*smoothstep(.875,1.,magnitude);
+      col += vec3(.62,.73,.92)*scatterDust*(.32+.73*veil)*(1.-.96*uGalaxyBoost);
+      // Grazing atmospheric light behind the station's orbital plane.
+      float limb = p.y - .007 + .25*cx*cx + .18*(uPitch-.23);
+      float distanceFade = exp(-cx*cx*2.1) * (1.-uGalaxyBoost) * (uShipView ? .24 : 1.);
+      float haze = exp(-abs(limb)*12.) * (.50 + .56*cloud);
+      float ray = exp(-abs(limb)*295.) + .26*exp(-abs(limb)*64.);
+      float sun = exp(-abs(cx+.21)*12.6);
+      vec3 daylight = mix(vec3(.12,.31,.54),vec3(1.48,.79,.38),sun);
+      col += distanceFade * (vec3(.04,.10,.15)*haze + daylight*(ray+.83*sun*exp(-abs(limb)*40.)));
+      col += distanceFade * vec3(1.,.75,.46)*exp(-abs(limb)*530.-abs(cx+.21)*37.)*1.7;
+      col += vec3(.013,.027,.045)*exp(-cx*cx*7.0-abs(p.y-.10)*4.)*(1.-.62*uGalaxyBoost);
+    }
     if (uDensityScale.x > 0.) {
       // Wide and narrow density kernels reveal the actual projected arms.
       // Isolated nodes are below the threshold for either layer.
@@ -480,10 +512,13 @@
     }
 
     // Subtle aura strictly behind the crowning Akasha Eye
-    vec2 eyeHaloP = p - vec2(0.0, mix(0.24, 0.27, uGalaxyBoost));
+    vec2 eyeHaloP = p - vec2(uTheme<.5 ? -.5*uAspect*uNdcShiftX : 0., mix(0.24, 0.27, uGalaxyBoost));
     float eyeGlow = exp(-dot(eyeHaloP * vec2(1.75, 2.25), eyeHaloP * vec2(1.75, 2.25)) * 18.0);
     vec3 eyeTint = uTheme > 0.5 ? vec3(0.03, 0.14, 0.05) : vec3(0.14, 0.10, 0.045);
     col += eyeTint * eyeGlow * (0.14 + uGalaxyBoost * 0.08);
+    if (uTheme < .5 && !uShipView) {
+      col += vec3(.154,.072,.023)*eyeGlow*(.86+.23*n1);
+    }
 
     fragColor = vec4(col, 1.0);
   }`;
@@ -555,6 +590,7 @@
     float minorG = gridFactor(P.xz, 0.5, 0.85);
     float gridFade = exp(-dist * 0.072);
     float gridMask = (majorG * 0.68 + minorG * 0.16) * gridFade;
+    if (uTheme < .5) gridMask *= .36;
     if (uTheme > 0.5 && uTheme < 1.5) {
       float radarR = mod(uTime * 5.2, 26.0);
       float radarPulse = exp(-pow((dist - radarR) / 0.85, 2.0)) * (1.0 - smoothstep(18.0, 26.0, radarR));
@@ -639,6 +675,11 @@
     }
 
     float camDist = length(uCamPos - P);
+    if (uTheme < .5) {
+      float contact = exp(-abs(dist-9.0)*.88);
+      col *= vec3(.49,.66,.87)*(1.-.41*contact);
+      col += vec3(.023,.044,.093)*fres*exp(-dist*.038);
+    }
     float fog = 1.0 - exp(-pow(max(0.0, camDist - 16.0) * 0.042, 1.8));
     float radialFade = smoothstep(16.0, 34.0, dist);
     float alpha = (1.0 - radialFade) * (1.0 - fog * 0.78) * uStationAlpha;
@@ -660,10 +701,11 @@
   out vec3 vLocalPos;
   out vec3 vNorm;
   out float vMat;
+  uniform float uTheme;
   void main() {
     vLocalPos = aPos;
     vec3 normal = aNorm;
-    vMat = aMat;
+    vMat = uTheme > .5 && aMat >= 8. ? (aMat == 8. || aMat == 11. ? 1. : 2.) : aMat;
     if (aMat == 6.0) {
       // Analytic radial surface and normal for the book's two-frequency golden breath.
       vec3 q = aPos;
@@ -678,7 +720,10 @@
     }
     vec4 wp = uModel * vec4(vLocalPos, 1.0);
     vWorldPos = wp.xyz;
-    vNorm = normalize(mat3(uModel) * normal);
+    mat3 M = mat3(uModel);
+    // Inverse transpose for an orthogonal transform with non-uniform scale.
+    vec3 scale2 = vec3(dot(M[0],M[0]),dot(M[1],M[1]),dot(M[2],M[2]));
+    vNorm = normalize(M * (normal / max(scale2, vec3(1.e-8))));
     gl_Position = uViewProj * wp;
   }`;
 
@@ -701,6 +746,217 @@
   uniform float uGenesisRadius;
   uniform float uCiLoad;
   uniform bool uSurveyHull;
+  uniform mat4 uModel;
+  // Linear radiance, composited through the station's original HDR / ACES path.
+  // 8 optical cut, 9 dark inlay, 10 instrument base, 11 recessed optical plate.
+  const vec3 ice = vec3(.36,.73,1.);
+  const vec3 sun = vec3(1.,.58,.205);
+  const vec3 pale = vec3(1.,.85,.59);
+
+  float sq(float x){return x*x;}
+  float lobe(float x, float width){return 1./(1.+sq(x/width));}
+  float stroke(float d,float size,float aa){
+    return 1.-smoothstep(size,size+max(.00001,aa),abs(d));
+  }
+  float gridHash(vec2 p){
+    vec3 h=fract(p.xyx*vec3(.1031,.103,.0973));
+    h+=dot(h,h.yzx+33.33);
+    return fract((h.x+h.y)*h.z);
+  }
+
+  // Finite-width sky, sun and illuminated deck. Convolve the narrow sources with
+  // the per-finish roughness so a distant glint doesn't become a single white pixel.
+  vec3 radiance(vec3 r,float rough){
+    float sky=smoothstep(-.05,.95,r.y);
+    float arc=r.y-.07+.085*r.x;
+    float left=r.x+.45+.21*r.y;
+    float right=r.x-.78+.19*r.y;
+    float ceiling=r.y-.62-.22*r.x;
+    float soft=.008+.08*rough;
+    vec3 env=vec3(.014,.024,.044)+vec3(.075,.16,.32)*sky;
+    env+=ice*(.47*lobe(arc,.10)+1.4*lobe(arc,soft));
+    env+=vec3(.79,.90,1.)*(1.15*lobe(ceiling,soft*1.6)+.35*lobe(ceiling-.14,.14));
+    env+=vec3(.78,.88,1.)*(2.25*lobe(left,soft)+.80*lobe(left+.065,soft*.48))*smoothstep(-.52,.22,r.y);
+    env+=pale*(1.8*lobe(right,soft)+.49*lobe(right,.19))*smoothstep(-.7,.32,r.y);
+    env+=sun*(.98*lobe(r.y+.56,soft))*smoothstep(.0,.9,-r.x);
+    float lamp=max(dot(r,normalize(vec3(-.74,.24,-.53))),0.);
+    env+=vec3(1.,.70,.37)*(2.*pow(lamp,14.)+6.*pow(lamp,124.));
+    return env;
+  }
+
+  // Intersect the four sides above and below the diamond waist. Distances are
+  // evaluated in object coordinates, so the inner facets rotate with the stone.
+  float nextFacet(vec3 p,vec3 d,out vec3 normal){
+    vec4 x=vec4(p.x,-p.x,p.z,-p.z);
+    vec4 y=vec4(d.x,-d.x,d.z,-d.z);
+    vec4 tUp=(.41-x-.5*p.y)/max(y+.5*d.y,vec4(.00001));
+    vec4 tDown=(.41-x+.5*p.y)/max(y-.5*d.y,vec4(.00001));
+    vec4 t=min(tUp,tDown);
+    float dist=min(min(t.x,t.y),min(t.z,t.w));
+    vec3 axis=dist==t.x ? vec3(1,0,0) : dist==t.y ? vec3(-1,0,0) :
+               dist==t.z ? vec3(0,0,1) : vec3(0,0,-1);
+    axis.y=dist==min(min(tUp.x,tUp.y),min(tUp.z,tUp.w)) ? .5 : -.5;
+    normal=axis*.89442719;
+    return dist;
+  }
+  vec3 jewel(vec3 n,vec3 v,vec3 env,float f){
+    mat3 axes=mat3(uModel);
+    vec3 p=vLocalPos*.948;
+    vec3 d=normalize(transpose(axes)*refract(-v,n,.626));
+    vec3 flux=vec3(1.),sum=vec3(.055,.022,.011);
+    for(int i=0;i<3;i++){
+      vec3 face;
+      float depth=nextFacet(p,d,face);
+      vec3 nearPoint=p+clamp(-dot(d,p),0.,depth)*d;
+      float axis=length(nearPoint.xz);
+      float radial=length(nearPoint);
+      // The centre illuminates the pavilion and its longitudinal inclusions.
+      sum+=flux*(sun*(.46*lobe(radial,.155)+1.85*lobe(radial,.048))
+          +pale*(.63*lobe(axis,.012)+.105*lobe(axis,.055)));
+      p+=depth*d;
+      float edge=abs(abs(p.x)-abs(p.z));
+      float fillet=min(abs(p.y),edge);
+      float incidence=abs(dot(d,face));
+      vec3 outRay=normalize(axes*reflect(d,face));
+      vec3 reflected=radiance(outRay,.18);
+      float ridge=lobe(fillet,.005)+.40*lobe(fillet-.027,.002);
+      sum+=flux*(reflected*vec3(.45,.22,.052)*(.3+.62*incidence)+sun*ridge*1.28);
+      flux*=vec3(.93,.72,.38)*exp(-depth*vec3(.25,.55,.86));
+      d=reflect(d,face);
+      p-=.0005*face;
+    }
+    return sum+env*mix(vec3(.095,.075,.052),pale,.75*f);
+  }
+
+  vec3 membrane(vec3 n,vec3 v,vec3 env,float f,float pixel){
+    vec3 q=normalize(vLocalPos);
+    float field=.5-.45*q.y+.25*q.z*(3.*q.x*q.x-q.z*q.z)/max(dot(q.xz,q.xz),.0001);
+    float wave=sin(28.*field+q.x*4.+n.z*2.);
+    vec3 dye=mix(vec3(.12,.042,.30),vec3(.026,.39,.49),smoothstep(.20,.58,field));
+    dye=mix(dye,vec3(.77,.33,.09),smoothstep(.68,.97,field));
+    float isoline=stroke(field-.53,.0015,pixel);
+    float veil=pow(max(0.,wave),6.)*(1.-smoothstep(.005,.03,pixel));
+    vec3 body=dye*(.25+.5*max(0.,dot(n,normalize(vec3(-.5,.6,.45))))+.16*veil);
+    vec3 transmitted=radiance(refract(-v,n,.78),.58)*dye;
+    float fine=stroke(fract(field*38.+wave*.09)-.5,.014,pixel*11.)*(1.-smoothstep(.002,.011,pixel));
+    return body*.69+transmitted*.53+env*(.16+f*.84)+ice*(.52*isoline+.093*veil+.086*fine);
+  }
+
+  // Footprint shadows and bounced light under the original pedestal locations.
+  vec3 deck(vec3 p,vec3 n,vec3 env,float pixel,float nearMix){
+    vec2 at=vec2(abs(p.x),p.z);
+    float r=min(min(length(at-vec2(5.45,-2.75)),length(at-vec2(5.85,1.90))),
+                min(length(at-vec2(4.25,5.20)),.61*length(at-vec2(0.,-.45))));
+    float contact=smoothstep(.68,1.28,r);
+    float bounce=lobe(r-.97,.16);
+    vec2 uv=p.xz*vec2(1.1,1.65);
+    vec2 cell=abs(fract(uv)-.5);
+    float gap=.5-max(cell.x,cell.y);
+    float variation=gridHash(floor(uv));
+    float seam=stroke(gap,.003,pixel*.85)*nearMix;
+    float ledge=stroke(gap-.012,.001,pixel*.9)*nearMix;
+    float corner=stroke(length(cell-.452),.005,pixel)*nearMix;
+    float vent=step(.75,variation)*stroke(cell.x-.31,.085,pixel)*
+        stroke(cell.y-.395,.028,pixel)*smoothstep(-.1,.45,sin(uv.x*192.))*nearMix;
+    vec3 steel=vec3(.026,.047,.076)*(.92+.16*variation);
+    vec3 coat=min(env,vec3(1.05))*(.028+.013*variation);
+    vec3 result=(steel+coat)*(1.-.55*seam-.28*vent)+ice*(.029*ledge+.102*corner);
+    return (result*(.36+.64*contact)+ice*(.094*bounce+.051*lobe(r-1.01,.012)))*(.55+.45*abs(n.y));
+  }
+
+  vec3 finishModel(vec3 n, vec3 v, float pixel){
+    vec3 p=vLocalPos;
+    float nearMix=1.-smoothstep(.008,.044,pixel);
+    float ndv=clamp(dot(n,v),0.,1.);
+    float f=pow(1.-ndv,4.);
+    float gold=smoothstep(.09,.27,uAccent.r-uAccent.b);
+    vec3 R=reflect(-v,n);
+    float rough=vMat<.5 ? .87 : (vMat<1.5 || vMat>5.5 ? .10 : .29);
+    rough+=.23*(1.-nearMix);
+    vec3 env=radiance(R,rough);
+    if(vMat>10.5){
+      // A recessed second surface gives the window parallax without blending
+      // through the back of the hull or requiring a second scene pass.
+      mat3 local=transpose(mat3(uModel));
+      vec3 ray=normalize(local*refract(-v,n,.64));
+      vec3 axis=normalize(local*n);
+      vec3 q=p+.19*ray;
+      vec3 fibre=abs(q+.26*ray);
+      float path=min(fibre.x,min(fibre.z,fibre.y));
+      float glow=lobe(path,.027);
+      float facet=dot(abs(q),vec3(.82,.58,.62));
+      float seam=stroke(fract(facet*6.)-.5,.008,pixel*2.)*nearMix;
+      float ticks=stroke(fract((q.y+q.x*.22)*54.)-.5,.105,pixel*12.)*
+                  stroke(fract(facet*6.)-.39,.042,pixel*1.3)*nearMix;
+      float facing=max(0.,dot(n,normalize(vec3(-.48,.81,.20))));
+      float cutoff=smoothstep(-.25,.37,ray.x+.51*ray.z);
+      vec3 tint=mix(uAccent*uAccent,ice,.13);
+      vec3 reflected=env*mix(ice,vec3(1.),.25+.73*f);
+      float glint=lobe(dot(q,axis)+.41*q.y-.63,.032);
+      return reflected*(.148+.66*f)+tint*(.055+.084*facing+.17*glow+
+        .11*cutoff+.21*seam+.12*ticks+.29*glint+.042*uActive);
+    }
+    if(vMat>9.5){
+      float radius=length(p.xz);
+      float ticks=cos(60.*atan(p.z,p.x+.000001));
+      float dial=lobe(radius-.46,.004)+lobe(radius-.30,.002);
+      float marks=stroke(radius-.413,.018,pixel)*smoothstep(.66,.94,ticks)*nearMix;
+      vec3 accent=mix(uAccent,ice,.21);
+      return vec3(.018,.026,.038)+env*.056+accent*(.21*dial+.24*marks+.13*lobe(radius,.14));
+    }
+    if(vMat>8.5)return vec3(.022,.018,.017)+env*pale*.185;
+    if(vMat>7.5)return jewel(n,v,env,f);
+    if(vMat>5.5)return membrane(n,v,env,f,pixel);
+
+    float key=max(0.,dot(n,normalize(vec3(-.67,.74,.35))));
+    float rim=max(0.,dot(n,normalize(vec3(.85,.56,-.5))));
+    float level=clamp(vWorldPos.y*.68,0.,1.);
+    float ao=mix(.57,1.,level)*mix(.52,1.,smoothstep(-.9,.22,n.y));
+    float activity=.06*uActive+.028*uRunning;
+    vec3 pigment=pow(max(uAccent,vec3(.01)),vec3(1.65));
+    vec3 lamp=mix(mix(pigment,ice,.27),sun,gold);
+    if(vMat>2.5 && vMat<4.5){
+      float energy=.95+.05*sin(uTime*1.9+vWorldPos.y*2.8);
+      if(vMat<3.5){
+        vec3 hot=mix(lamp,pale,.11+.36*pow(ndv,3.));
+        return mix(lamp,hot,.84)*(1.18+ndv*.97+key*.36+activity*5.)*energy;
+      }
+      return lamp*(.63+.41*ndv+activity*2.7)+env*.05;
+    }
+    float grain=sin(dot(p,vec3(142.,894.,178.)))*.024*(1.-smoothstep(.001,.005,pixel));
+    if(vMat<.5)return deck(p,n,env,pixel,nearMix);
+    if(vMat>1.5 && vMat<2.5){
+      vec3 alloy=mix(vec3(.61,.80,.95),vec3(1.,.56,.15),gold);
+      float brushed=.83+grain+.014*sin(64.*p.y)*nearMix;
+      vec3 base=alloy*(.035+.19*key+.042*rim+activity*.65);
+      float seat=1.-smoothstep(.36,.58,vWorldPos.y);
+      float profile=1.-.59*seat;
+      float radial=length(p.xz);
+      float collar=lobe(radial-.56,.012)+.65*lobe(radial-.605,.005);
+      return (base+env*mix(alloy,vec3(1.),f*.7)*(.68+.25*f)*brushed)*ao*profile+
+          lamp*(.16*collar*seat);
+    }
+    // Embedded traces are viewed through a second virtual plane behind the face.
+    vec3 through=normalize(transpose(mat3(uModel))*refract(-v,n,.72));
+    vec3 inner=p+through*.096;
+    float path=length(inner.xz)+.34*inner.y;
+    float etch=stroke(fract(path*11.)-.5,.006,pixel*3.5)*nearMix;
+    float planeDepth=abs(dot(p,normalize(transpose(mat3(uModel))*n)));
+    float groove=stroke(fract((inner.x+inner.z)*31.)-.5,.027,pixel*10.)
+        *stroke(fract(inner.y*4.)-.5,.13,pixel*4.)*(1.-smoothstep(.003,.012,pixel));
+    float line=lobe(fract((inner.y+.08*inner.x)*6.)-.5,.022);
+    float caustic=lobe(through.x+inner.y*.6-.35*inner.z,.12);
+    float panel=vMat>4.5 ? 1. : 0.;
+    float facing=max(0.,dot(n,normalize(vec3(-.23,.35,.77))));
+    vec3 body=pigment*(.042+.13*key+.055*rim+.053*facing+activity*.63);
+    float pool=lobe(length(inner.xz)-.33,.10)*lobe(inner.y-.2,.65);
+    vec3 depth=lamp*(.12*caustic+.09*etch+.062*groove+.19*pool+.033*line*nearMix);
+    vec3 coat=mix(ice,pigment,.38);
+    vec3 reflected=env*mix(coat,vec3(1.),f)*(.24+.67*f+.045*panel);
+    float backdrop=.76+.24*smoothstep(.12,.82,planeDepth);
+    return (body+depth+reflected)*ao*backdrop*(uSurveyHull ? 1.18 : 1.);
+  }
+
   out vec4 fragColor;
 
   void main() {
@@ -744,7 +1000,11 @@
     vec3 col;
     float alpha = uStationAlpha;
 
-    if (vMat > 6.5) {
+    // Compute derivatives before the material branch to keep them defined at edges.
+    float pixel = length(fwidth(vLocalPos));
+    if (uTheme < .5 && (vMat < 6.5 || vMat > 7.5)) {
+      col = finishModel(N, V, pixel);
+    } else if (vMat > 6.5) {
       // A pulse follows the arched conduit from its inboard feed to the wing.
       float phase = fract(abs(vLocalPos.x) * .215 - uTime * (.30 + .08 * uRunning));
       float current = pow(1.0 - phase, 7.0);
@@ -849,15 +1109,6 @@
       }
     }
 
-    if (uSurveyHull && uTheme < .5 && vMat < 2.5) {
-      vec3 R=reflect(-V,N);
-      float strip=exp(-abs(R.y-.35*R.x-.34)*13.);
-      float baseLight=.31+.63*diffKey+.14*diffRim;
-      col*=vec3(.64,.9,1.12)*baseLight;
-      col+=vec3(.32,.73,1.)*(.32*strip+.27*sharpFresnel);
-      col+=vec3(.91,.67,.34)*pow(max(0.,-R.y),18.)*.16;
-    }
-
     if (uGenesisRadius < 40.0) {
       // Blueprint-to-Crystal Holographic Materialization Wave sweeping outward from Lean Core!
       float rScan = length(vWorldPos.xz - vec2(0.0, -0.45));
@@ -889,7 +1140,7 @@
     vWorldPos = wp.xyz;
     vMat = aMat;
     vec4 clip = uViewProj * wp;
-    clip.z -= 0.0018 * clip.w;
+    clip.z -= 0.00012 * clip.w;
     gl_Position = clip;
   }`;
 
@@ -911,7 +1162,8 @@
     if (vMat > 2.5) col = uTheme > 1.5 ? mix(uAccent, vec3(1.0), 0.25) : (uTheme > 0.5 ? vec3(0.88, 1.0, 0.90) : mix(uAccent, vec3(1.0), 0.62));
     float camDist = length(uCamPos - vWorldPos);
     float fade = clamp(1.22 - camDist * 0.018, 0.32, 1.0);
-    float themeBoost = uTheme > 1.5 ? 1.12 : (uTheme > 0.5 ? 1.44 : 1.0);
+    float themeBoost = uTheme > 1.5 ? 1.12 : (uTheme > 0.5 ? 1.44 : .072);
+    if (uTheme < .5) col=mix(col,vec3(1.,.74,.41),smoothstep(.06,.25,uAccent.r-uAccent.b));
     float a = uAlpha * themeBoost * (vMat > 0.5 ? 1.0 : 0.68) * (1.0 + uActive * 0.65) * fade;
     if (uGenesisRadius < 40.0) {
       float rScan = length(vWorldPos.xz - vec2(0.0, -0.45));
@@ -1333,13 +1585,34 @@
     vec2 centered = vUv - 0.5;
     float r2 = dot(centered, centered);
     float ca = (uTheme > 1.5 ? 0.0004 : 0.0012) * r2;
-    vec3 scene;
-    scene.r = texture(uScene, vUv + centered * ca).r;
-    scene.g = texture(uScene, vUv).g;
-    scene.b = texture(uScene, vUv - centered * ca).b;
+    vec3 scene = texture(uScene, vUv).rgb;
+    if (uTheme < .5) {
+      vec2 px=1./vec2(textureSize(uScene,0));
+      vec3 a=texture(uScene,vUv+vec2(px.x,0.)).rgb;
+      vec3 b=texture(uScene,vUv-vec2(px.x,0.)).rgb;
+      vec3 c=texture(uScene,vUv+vec2(0.,px.y)).rgb;
+      vec3 d=texture(uScene,vUv-vec2(0.,px.y)).rgb;
+      vec3 lum=vec3(.2126,.7152,.0722);
+      vec2 slope=vec2(dot(a-b,lum),dot(c-d,lum));
+      float contrast=length(slope);
+      // Filter only along continuous edges. A point has no preferred direction.
+      vec2 t=vec2(-slope.y,slope.x)/max(contrast,.001)*px*.68;
+      vec3 along=.5*(texture(uScene,vUv+t).rgb+texture(uScene,vUv-t).rgb);
+      scene=mix(scene,along,.66*smoothstep(.07,.42,contrast));
+    } else {
+      scene.r = texture(uScene, vUv + centered * ca).r;
+      scene.b = texture(uScene, vUv - centered * ca).b;
+    }
 
     vec3 bloom = texture(uBloom, vUv).rgb;
     vec3 col = scene + bloom * uBloomStrength;
+    if(uTheme<.5){
+      vec3 warm=mix(vec3(.28,.43,.52),vec3(.58,.40,.23),smoothstep(.0,.16,bloom.r-bloom.b));
+      vec2 dx=vec2(5./float(textureSize(uBloom,0).x),0.);
+      vec3 spill=texture(uBloom,vUv+dx).rgb+texture(uBloom,vUv-dx).rgb;
+      spill+=.42*(texture(uBloom,vUv+dx*2.).rgb+texture(uBloom,vUv-dx*2.).rgb);
+      col=scene + (bloom*warm + spill*vec3(.067,.085,.117))*(uBloomStrength/.43);
+    }
 
     if (uTheme < 1.5) {
       col = aces(col * 1.08);
@@ -1356,7 +1629,7 @@
       col *= clamp(vig, 0.86, 1.0);
     }
     float grain = (hash12(gl_FragCoord.xy + fract(uTime * 11.3)) - 0.5) * (uTheme > 1.5 ? 0.012 : 0.019);
-    col = clamp(col + grain, 0.0, 1.0);
+    col = clamp(col + grain * (uTheme<.5 ? .42 : 1.), 0.0, 1.0);
     // Silky exposure cushion when switching between Dark (Holo/Matrix) and Pearl Light — prevents harsh blinding flash!
     vec3 midVeil = vec3(0.16, 0.21, 0.25);
     col = mix(midVeil, col, clamp(uExposure, 0.0, 1.0));
@@ -1428,11 +1701,213 @@
   }
 
   // ---- Build Suspended Floating Orbital Space Station + 8 Sculptural 3D Monoliths ----
+  // Local-space refinements. All surfaces share the parent mesh, transform and GPU buffers.
+  const between = (a, b, t) => a.map((x, k) => x + t * (b[k] - x));
+  const unitVector = (p) => {
+    const d = Math.hypot(...p);
+    return p.map((x) => x / (d || 1));
+  };
+  function plane(points) {
+    const [o, p, q] = points;
+    const [a, b, c] = p.map((x, i) => x - o[i]),
+      [d, e, f] = q.map((x, i) => x - o[i]);
+    return unitVector([b * f - c * e, c * d - a * f, a * e - b * d]);
+  }
+  class Relief extends MeshBuilder {
+    // Each step specifies the inset as a fraction, signed offset and shoulder material.
+    recess(points, material, steps) {
+      const n = plane(points);
+      const centre = [0, 1, 2].map((i) => points.reduce((s, p) => s + p[i], 0) / points.length);
+      let rim = points;
+      for (const [amount, depth, finish] of steps) {
+        const inner = points.map((p) => between(p, centre, amount).map((x, i) => x + n[i] * depth));
+        for (let i = 0; i < rim.length; i++) {
+          const k = (i + 1) % rim.length;
+          super.addPolygon([rim[i], rim[k], inner[k], inner[i]], finish);
+        }
+        rim = inner;
+      }
+      super.addPolygon(rim, material);
+    }
+  }
+  class Jewel extends Relief {
+    addPolygon(p, mat) {
+      if (mat === 1 && p.length === 3) {
+        // Two lips, a dark seat, a polished sloping cut and the optical window.
+        this.recess(p, 8, [
+          [0.034, 0.004, 2],
+          [0.054, 0.004, 9],
+          [0.08, -0.006, 0],
+          [0.108, -0.002, 2],
+          [0.121, -0.002, 4],
+          [0.146, -0.009, 0],
+          [0.24, 0.009, 8]
+        ]);
+      } else if (mat === 3 && p.length === 4) {
+        this.recess(p, 3, [
+          [0.19, 0.002, 2],
+          [0.28, 0.001, 0]
+        ]);
+      } else super.addPolygon(p, mat);
+    }
+  }
+  class Inlaid extends Relief {
+    addPolygon(p, mat) {
+      const w = Math.hypot(...p[0].map((v, k) => p[1][k] - v));
+      if (mat === 1 && w > 0.15) {
+        this.recess(p, 11, [
+          [0.045, 0.003, 2],
+          [0.085, -0.008, 0],
+          [0.11, -0.007, 4],
+          [0.145, 0.002, 2]
+        ]);
+      } else if (mat === 5 && p.length === 3 && w > 0.3) {
+        this.recess(p, 11, [
+          [0.055, -0.008, 2],
+          [0.104, -0.015, 0],
+          [0.118, -0.014, 4],
+          [0.18, -0.004, 2]
+        ]);
+      } else if (mat === 2 && p.length > 4) {
+        this.recess(p, p.length === 6 ? 10 : 2, [
+          [0.05, 0.004, 2],
+          [0.08, 0.003, 0],
+          [0.104, 0.003, 9]
+        ]);
+      } else if (p.length === 4 && (mat === 2 || mat === 5) && w > 0.04) {
+        this.recess(p, mat, [
+          [0.1, 0.003, 2],
+          [0.16, 0.002, 0]
+        ]);
+      } else super.addPolygon(p, mat);
+    }
+  }
+  class Honeycomb extends Relief {
+    addPolygon(p, mat) {
+      if (mat === 1 && p.length === 6)
+        this.recess(p, 11, [
+          [0.07, -0.008, 0],
+          [0.12, -0.008, 2],
+          [0.15, -0.007, 4],
+          [0.22, -0.017, 0],
+          [0.29, -0.009, 2]
+        ]);
+      else super.addPolygon(p, mat);
+    }
+  }
+  class Rounded extends Relief {
+    // Analytic normals prevent broad flat highlights. A smooth tube has no crease edges.
+    addTorusRing(cx, cy, cz, R, r, segments, tube, tx, tz, mat) {
+      const { sin, cos, PI } = Math;
+      const count = Math.max(96, segments * 2),
+        steps = mat === 4 ? 8 : 12;
+      const rotate = ([x, y, z]) => {
+        const h = y * cos(tx) - z * sin(tx);
+        return [x * cos(tz) - h * sin(tz), x * sin(tz) + h * cos(tz), y * sin(tx) + z * cos(tx)];
+      };
+      const position = (p) => rotate(p).map((v, i) => v + [cx, cy, cz][i]);
+      const point = (a, radius, h) => position([cos(a) * radius, h, sin(a) * radius]);
+      const cell = (i, j) => {
+        const a = (2 * PI * i) / count,
+          b = (2 * PI * j) / steps;
+        return [...point(a, R + r * cos(b), r * sin(b)), ...rotate([cos(a) * cos(b), sin(b), sin(a) * cos(b)]), mat];
+      };
+      const row = (i) => Array.from({ length: steps }, (_, j) => cell(i, j));
+      let prev = row(0);
+      for (let i = 1; i <= count; i++) {
+        const next = row(i);
+        for (let j = 0; j < steps; j++) {
+          const k = (j + 1) % steps;
+          this.verts.push(...prev[j], ...prev[k], ...next[k], ...prev[j], ...next[k], ...next[j]);
+        }
+        prev = next;
+      }
+      this.trim(point, R, r);
+    }
+    trim() {}
+  }
+  class Armillary extends Rounded {
+    addOctahedron(...args) {
+      this.beacon = true;
+      super.addOctahedron(...args);
+      this.beacon = false;
+    }
+    addPolygon(points, mat) {
+      if (this.beacon)
+        this.recess(points, 3, [
+          [0.125, 0.002, 2],
+          [0.23, 0.005, 9]
+        ]);
+      else if (points.length === 4 && (mat === 4 || mat === 5))
+        this.recess(points, mat, [
+          [0.105, 0.004, 2],
+          [0.2, 0.004, 9],
+          [0.51, 0.011, 2]
+        ]);
+      else super.addPolygon(points, mat);
+    }
+    trim(point, R, r) {
+      // Twin machined lips and spaced index marks on the two broadest tracks.
+      if (R < 1.0 || R > 1.5) return;
+      const angle = (Math.PI * 2) / 144;
+      const edgeStart = this.faces.length;
+      for (let i = 0; i < 144; i++) {
+        const a = angle * i,
+          b = a + angle;
+        const strip = (start, end, ri, ro, hi, ho, finish) =>
+          this.addPolygon(
+            [point(start, ri, hi), point(end, ri, hi), point(end, ro, ho), point(start, ro, ho)],
+            finish
+          );
+        strip(a, b, R - r * 1.8, R, r * 0.38, r * 0.45, 9);
+        strip(a, b, R - r * 1.96, R - r * 1.8, r * 0.24, r * 0.38, 2);
+        strip(a, b, R - r * 1.96, R - r * 1.8, -r * 0.24, r * 0.24, 2);
+        if (i % 2 === 0) {
+          const long = i % 12 === 0;
+          strip(
+            a,
+            a + (long ? 0.009 : 0.0045),
+            R - r * (long ? 1.88 : 1.44),
+            R - r * 0.74,
+            r * 0.43,
+            r * 0.56,
+            long ? 4 : 2
+          );
+        }
+      }
+      // The metal lips and ticks catch light directly, without a wire overlay.
+      this.faces.length = edgeStart;
+    }
+  }
+
+  // Smooth only along the path. Never blend a bevel across different surfaces.
+  function smoothBands(builder, id) {
+    if (!['outreach', 'verification'].includes(id)) return builder;
+    const v = builder.verts,
+      groups = new Map();
+    for (let i = 0; i < v.length; i += 7) {
+      const key = [v[i], v[i + 1], v[i + 2]].map((x) => Math.round(x * 1e5)).join('/') + '/' + v[i + 6];
+      const items = groups.get(key) || [];
+      const group = items.find((g) => g.axis.every((x, k) => Math.abs(x - v[i + 3 + k]) < 0.3));
+      if (group) {
+        group.offsets.push(i + 3);
+        for (let k = 0; k < 3; k++) group.sum[k] += v[i + 3 + k];
+      } else items.push({ axis: v.slice(i + 3, i + 6), sum: v.slice(i + 3, i + 6), offsets: [i + 3] });
+      groups.set(key, items);
+    }
+    for (const items of groups.values())
+      for (const { sum, offsets } of items) {
+        const n = unitVector(sum);
+        for (const j of offsets) for (let k = 0; k < 3; k++) v[j + k] = n[k];
+      }
+    return builder;
+  }
+
   function buildWorldGeometries(gl) {
     const g = {};
 
     // SUSPENDED FLOATING ORBITAL STATION HULL (y = 0.0, floating 1.35m ABOVE the abyss floor!)
-    const campus = new MeshBuilder();
+    const campus = new Rounded();
     // 2 Main Sovereign Floating Wing Decks + 2 Compact Cantilevered South-Ring Embedded Branch Pods!
     campus.addChamferedTerrace(-5.65, -0.50, 2.02, 3.78, 0.42, 0.0, 0.11, 0, 0.44);
     campus.addChamferedTerrace( 5.65, -0.50, 2.02, 3.78, 0.42, 0.0, 0.11, 0, 0.44);
@@ -1502,7 +1977,7 @@
       }
     }
     g.campus = campus.build(gl, 20);
-    const dial = new MeshBuilder();
+    const dial = new Rounded();
     dial.addTorusRing(0, 0, 0, 1, .022, 64, 5, 0, 0, 2);
     for (let k=0; k<48; ++k) {
       const a = k*Math.PI/24;
@@ -1510,7 +1985,7 @@
       dial.addBox(Math.cos(a), .018, Math.sin(a), major ? .18 : .062, .032, major ? .05 : .026, major ? 3 : 4, a);
     }
     g.dial = dial.build(gl, 24);
-    const scan = new MeshBuilder();
+    const scan = new Rounded();
     scan.addTorusRing(0, 0, 0, 1, .018, 64, 4, 0, 0, 4);
     g.scan = scan.build(gl, 25);
 
@@ -1551,7 +2026,7 @@
     // Lean4Human launch tower and discoverer craft. The mothership is built by setVesselCrew.
     if (typeof Lean4HumanFrontier !== 'undefined') {
       const solid = (faces, crease = 20) => {
-        const mesh = new MeshBuilder();
+        const mesh = new Honeycomb();
         for (const [points, material] of faces) mesh.addPolygon(points, material);
         return mesh.build(gl, crease);
       };
@@ -1569,13 +2044,13 @@
     }
 
     // Pedestal Hex Plinth
-    const plinth = new MeshBuilder();
+    const plinth = new Inlaid();
     plinth.addPrism(0, 0.0, 0, 0.92, 0.80, 0.10, 6, 0, Math.PI / 6);
     plinth.addPrism(0, 0.10, 0, 0.70, 0.66, 0.06, 6, 2, Math.PI / 6);
     g.plinth = plinth.build(gl, 20);
 
     // 00 // VERIFICATION — Stepped Crystalline Octagonal Spire + Inner Core + Hopf Bands
-    const verBase = new MeshBuilder();
+    const verBase = new Inlaid();
     verBase.addPrism(0, 0.0, 0, 0.76, 0.62, 0.46, 8, 1, Math.PI / 8);
     verBase.addPrism(0, 0.50, 0, 0.58, 0.44, 0.52, 8, 1, Math.PI / 8);
     verBase.addPrism(0, 1.06, 0, 0.40, 0.02, 0.64, 8, 1, Math.PI / 8);
@@ -1590,8 +2065,8 @@
     const resCore = new MeshBuilder();
     resCore.addOctahedron(0, 0, 0, 0.28, 0.36, 0.28, 3);
     g.resCore = resCore.build(gl, 15);
-    const resShell = new MeshBuilder();
-    const resCrown = new MeshBuilder();
+    const resShell = new Inlaid();
+    const resCrown = new Inlaid();
     g.tints = Object.fromEntries(Object.entries(StationModels.colors).map(([name, rgb]) =>
       [name, rgb.map(channel => channel / 255)]));
     // The five plates incident on vertex 0 form one orbit of a 72° rotation.
@@ -1627,7 +2102,7 @@
         builders.get(tint).addPolygon(indices.map(i => vertices[i]), id === 'review' ? 6 : finish.material);
       }
       const parts = Array.from(builders, ([tint, builder]) => ({
-        mesh: builder.build(gl, 48),
+        mesh: smoothBands(builder, id).build(gl, 48),
         color: g.tints[tint]
       }));
       g.stationModels[id] = { parts, lift, speed };
@@ -1635,7 +2110,7 @@
 
     // 03 // BOOKS — Stratified Floating Glass Archive Monolith
     g.bookPages = StationModels.jetPages.map(({ order, trace }) => {
-      const slab = new MeshBuilder();
+      const slab = new Inlaid();
       slab.addChamferedTerrace(0, 0, 0.66, 0.46, 0.14, -0.04, 0.04, 2);
       // A recessed-colour inset makes the trace legible on the polished glass leaf.
       const inset = [[-.48,-.385],[-.57,-.29],[-.57,.29],[-.48,.385],
@@ -1659,7 +2134,7 @@
     g.bookCore = bookCore.build(gl, 18);
 
     // 06 // STUDIO — Nested Brutalist Precision Foundry Cube Monolith
-    const stuOuter = new MeshBuilder();
+    const stuOuter = new Inlaid();
     const stuTrace = new MeshBuilder();
     const half = 0.44, rail = 0.065;
     for (const { from, to, axis, lit } of StationModels.bladeEdges) {
@@ -1680,13 +2155,13 @@
     }
     g.stuOuter = stuOuter.build(gl, 20);
     g.stuTrace = stuTrace.build(gl, 20);
-    const stuInner = new MeshBuilder();
+    const stuInner = new Inlaid();
     stuInner.addBox(0, 0, 0, 0.48, 0.48, 0.48, 1);
     stuInner.addOctahedron(0, 0, 0, 0.24, 0.24, 0.24, 3);
     g.stuInner = stuInner.build(gl, 18);
 
     // A0 // DIRECTION (AKASHA EYE / 阿卡西之眼) — Sovereign Levitating Diamond Eye Core + Quad Celestial Astrolabe Rings
-    const dirCore = new MeshBuilder();
+    const dirCore = new Jewel();
     // A narrow stepped girdle catches light between the two original diamond tips.
     const girdle = [[.062, .536], [.028, .569], [0, .586], [-.028, .569], [-.062, .536]].map(([y, r]) =>
       Array.from({ length: 4 }, (_, i) => {
@@ -1707,7 +2182,7 @@
     dirCore.addPrism(0,  0.80, 0, 0.10, 0.008, 0.36, 4, 3, Math.PI / 4);
     dirCore.addPrism(0, -1.16, 0, 0.008, 0.10, 0.36, 4, 3, Math.PI / 4);
     g.dirCore = dirCore.build(gl, 16);
-    const dirRing = new MeshBuilder();
+    const dirRing = new Armillary();
     dirRing.addTorusRing(0, 0, 0, 1.32, 0.022, 48, 6, 0.14, -0.10, 2);
     dirRing.addTorusRing(0, 0, 0, 1.06, 0.036, 36, 6, 0.36, 0.20, 2);
     dirRing.addTorusRing(0, 0, 0, 0.80, 0.024, 32, 6, -0.58, -0.35, 2);

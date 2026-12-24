@@ -2830,7 +2830,7 @@ body.quiet *, body.quiet *::before, body.quiet *::after {
     flex: 1 1 auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-auto-rows: auto;
     gap: 10px;
     padding-bottom: 10px;
   }
@@ -2903,17 +2903,19 @@ body.quiet *, body.quiet *::before, body.quiet *::after {
   .department-lens { top: 0; left: 0; right: 0; bottom: 0; border-radius: 0; }
 }
 
-/* Tablets and rotated monitors: one fixed screen, readouts scroll inside. */
+/* A single column can scroll past the dispatch log to reach the department. */
 @media (orientation: portrait) and (min-width: 700px) {
-  html, body { height: 100%; overflow: hidden; }
-  .cinema-stage { height: 100vh; height: 100svh; min-height: 0; }
   .hive-board { height: min(104vw, 58svh); }
+  .department-panel { min-height: 310px; }
   .department-work { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 }
 
 /* Rotated desktop monitors (1080 × 1920 CSS px and wider): live log beside the department readout. */
 @media (orientation: portrait) and (min-width: 1000px) {
-  .research-room { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .research-room {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
   .scifi-log-wall {
     display: flex;
     position: relative;
@@ -4052,7 +4054,7 @@ nyx-assistant button[slot="prompt"]:focus-visible {
 #vessel-cta { left: 168px; top: 86px; }
 [data-lang="en"] #vessel-cta { left: 194px; }
 @media (min-width: 981px) and (orientation: landscape) {
-  .research-room { --readout-width: clamp(294px, 23vw, 368px); }
+  .research-room { --readout-width: clamp(312px, 25vw, 410px); }
   #department-panel { top: auto; bottom: 64px; height: calc((100vh - 134px) * .52); }
   #scifi-log-wall { height: calc((100vh - 134px) * .48); }
 }
@@ -4079,4 +4081,386 @@ nyx-assistant button[slot="prompt"]:focus-visible {
   .layer-switcher button { padding: 0 5px; }
   .conjecture-subbar { flex-wrap: wrap; }
   #find-query { font-size: 16px; }
+}
+
+/* Holo only. Use higher contrast on the dark glass surfaces. */
+:root:not([data-look]):not([data-theme]) {
+  --accent: #92e3ff;
+  --accent-soft: #7ad3ff19;
+  --ink: #f0f6ff;
+  --ink-2: #bdcfe2;
+  --muted: #91aac4;
+  --dim: #7893af;
+  --gold: #ffcd85;
+  --live: #61efc3;
+  --border: #aecff42d;
+  --border-strong: #9ed9ff52;
+  --surface-solid: #080f1d;
+  --surface-soft: #0e1b2bde;
+  --surface: #081421ce;
+  --surface-elevated: #0b1626ed;
+}
+:root:not([data-look]):not([data-theme]) :is(.scifi-log-wall, .department-panel) {
+  border-color: #aed8ff36;
+  background: linear-gradient(126deg, #102239e8, #070e1bf2 70%);
+  box-shadow:
+    inset 0 1px #e3f6ff1a,
+    0 12px 42px #0005;
+}
+:root:not([data-look]):not([data-theme]) :is(.log-wall-head, .panel-top-band) {
+  background: linear-gradient(108deg, #8abaff14, transparent);
+  border-bottom-color: #a8d9ff27;
+}
+:root:not([data-look]):not([data-theme]) :is(.layer-switcher, .nav-tool, .lang-switcher, .scene-controls button) {
+  border-color: #b8dcff38;
+  box-shadow: inset 0 1px #fcffff0d;
+}
+:root:not([data-look]):not([data-theme]) :is(.layer-switcher, .lang-switcher) button[aria-pressed='true'] {
+  background: linear-gradient(135deg, #c5efff, #88c9ed);
+  color: #061627;
+  text-shadow: none;
+}
+:root:not([data-look]):not([data-theme]) .log-msg {
+  color: #c9daee;
+}
+:root:not([data-look]):not([data-theme]) .brand-name {
+  color: #f4f9ff;
+}
+:root:not([data-look]):not([data-theme]) .brand-name em {
+  color: var(--accent);
+}
+
+/* The panel control stays independent of Zen and the department lens. */
+#panel-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  position: fixed;
+  z-index: 43;
+  top: 64px;
+  right: calc(var(--readout-width) + 20px);
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface-elevated);
+  cursor: pointer;
+  pointer-events: auto;
+  font: 600 14px/1.2 var(--font-sans);
+}
+#panel-toggle:hover,
+#panel-toggle:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#panel-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#panel-toggle span {
+  display: none;
+}
+#panel-toggle[aria-expanded='false'] .panel-chevron {
+  transform-origin: 8.5px 12px;
+  transform: scaleX(-1);
+}
+#research-room.panels-closed {
+  --scene-right: 26px;
+}
+#research-room.panels-closed #panel-toggle {
+  right: 14px;
+}
+#research-room.panels-closed :is(#scifi-log-wall, #department-panel),
+#research-room:is(.is-hud-zen, .is-department-focused, [data-mode='journey']) #panel-toggle {
+  display: none;
+}
+
+@media (max-width: 980px), (orientation: portrait) {
+  #panel-toggle,
+  #research-room.panels-closed #panel-toggle {
+    position: relative;
+    grid-column: 1 / -1;
+    top: auto;
+    right: auto;
+    margin: 6px 10px;
+    width: calc(100% - 20px);
+    height: 40px;
+    flex-shrink: 0;
+  }
+  #panel-toggle span {
+    display: inline;
+  }
+  #panel-toggle svg {
+    transform: rotate(90deg);
+  }
+  #scifi-log-wall {
+    margin-top: 6px;
+  }
+  #research-room.panels-closed:not(.is-department-focused, [data-mode='journey'], .is-hud-zen) #hive-board {
+    height: max(350px, calc(100svh - 238px - env(safe-area-inset-bottom)));
+  }
+}
+#department-lens {
+  --meta: 12px;
+  --copy: 15px;
+}
+#department-lens :is(.lens-back, .lens-switch-pill, .lens-method, .lens-spotlight) {
+  font-size: 14px;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+#department-lens .lens-switch-pill {
+  flex: none;
+}
+#department-lens .lens-back {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#department-lens #lens-title {
+  font-size: 24px;
+  line-height: 1.25;
+}
+#department-lens
+  :is(.lens-title-block p, .lens-empty-map, .lens-task strong, .map-topic-node strong, .map-portal-node strong) {
+  font-size: var(--copy);
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+#department-lens
+  :is(
+    .map-topic-top,
+    .map-topic-foot,
+    .map-portal-dir,
+    .map-portal-count,
+    .map-hub-code,
+    .map-hub-stat,
+    .lens-agent-status,
+    .lens-channel-label,
+    .lens-freshness,
+    .lens-empty-seat,
+    .execution-label,
+    .lens-metric span,
+    .lens-method-tag
+  ) {
+  font-size: var(--meta);
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+#department-lens :is(.map-topic-top, .map-topic-foot, .lens-agent-head) {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#department-lens .lens-metric strong {
+  font-size: 19px;
+}
+#department-lens :is(.map-topic-top, .map-topic-foot, .lens-freshness, .lens-empty-map) {
+  color: var(--ink-2);
+}
+#department-lens .lens-empty-map {
+  background: var(--surface-elevated);
+}
+#department-lens .map-hub-title {
+  font-size: 17px;
+  line-height: 1.35;
+}
+#department-lens .map-hub-code {
+  overflow-wrap: anywhere;
+}
+#lens-map-svg .zoom-zone-label {
+  font-size: 14px;
+  letter-spacing: 0;
+  fill: var(--ink);
+  stroke: var(--surface-solid);
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+@media (min-width: 769px) {
+  #research-room.is-department-focused #nyx-assistant:not([data-nyx-dragging], [data-nyx-custom]) {
+    translate: 8px -22px;
+  }
+  #department-lens .lens-topbar {
+    padding-left: 168px;
+  }
+  #department-lens .lens-bottom-strip {
+    background: var(--surface-elevated);
+  }
+  .dept-zoom-stage {
+    overflow: auto;
+    justify-content: flex-start;
+    align-items: flex-start;
+    overscroll-behavior: contain;
+  }
+  .dept-zoom-canvas {
+    min-width: 1090px;
+    max-width: 1440px;
+    min-height: 600px;
+    flex: none;
+    margin: auto;
+    height: auto;
+  }
+  .map-hub-node {
+    width: 156px;
+    height: 156px;
+  }
+  .map-topic-node {
+    width: min(24%, 288px);
+  }
+  .map-portal-node {
+    width: min(12%, 154px);
+    padding: 5px 6px;
+    gap: 1px;
+  }
+  .map-portal-col:has(:nth-child(5)) .map-portal-node {
+    padding: 3px;
+  }
+  .dept-zoom-canvas:has(.map-portal-col > :nth-child(6)) {
+    min-height: 740px;
+  }
+  .lens-empty-map {
+    max-width: 22%;
+  }
+  .lens-bottom-strip {
+    flex-wrap: wrap;
+  }
+  .lens-method {
+    white-space: normal;
+  }
+}
+@media (max-width: 768px) {
+  #department-lens #lens-title {
+    font-size: 21px;
+  }
+  #department-lens :is(.map-seat-layer, .map-topic-layer, .map-portal-col)::before {
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+}
+@media (min-width: 1600px) {
+  #department-lens {
+    --copy: 16px;
+    --meta: 13px;
+  }
+  #department-lens .lens-switch-pill {
+    font-size: 15px;
+  }
+}
+#scifi-log-wall .scifi-log-line {
+  grid-template-columns: 62px 48px minmax(0, 1fr);
+  font-size: 12px;
+  gap: 6px;
+  line-height: 1.45;
+}
+#scifi-log-wall .log-msg {
+  font-size: 13px;
+  line-height: 1.45;
+}
+#scifi-log-wall .log-tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#scifi-log-wall
+  :is(.log-ts, .log-tag, .log-wall-sub, .log-ops-cell span, .log-mode-switch button, .log-pkt-count) {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+#scifi-log-wall .log-ts {
+  color: var(--muted);
+}
+#scifi-log-wall :is(.log-wall-title, .log-ops-cell strong) {
+  font-size: 13px;
+  letter-spacing: 0;
+}
+#scifi-log-wall :is(.log-wall-meta, .log-wall-title) {
+  flex-shrink: 0;
+}
+#scifi-log-wall #log-rate-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#scifi-log-wall .log-mode-switch {
+  flex-shrink: 0;
+}
+#department-panel
+  :is(.brief-tabs button, .work-item strong, #department-responsibility, .brief-row, #research-brief p) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+#department-panel
+  :is(
+    .work-meta,
+    .work-bottom,
+    .execution-label,
+    .small-label,
+    .panel-heading h4,
+    .panel-heading span,
+    .open-lens-btn,
+    .brief-meta,
+    .brief-row small
+  ) {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+#department-panel .department-title-row h1 {
+  font-size: 20px;
+  line-height: 1.3;
+}
+#department-panel .panel-top-band {
+  max-height: 54%;
+  overflow-y: auto;
+}
+#department-panel :is(.work-meta, .work-bottom) {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#department-panel .work-item strong {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1250px) {
+  .layer-switcher button,
+  .nav-tool,
+  .lang-switcher button {
+    font-size: 13px;
+  }
+  .connection,
+  .human-btn,
+  .human-lv,
+  .dock-tab {
+    font-size: 12px;
+  }
+}
+@media (min-width: 1500px) {
+  #department-panel :is(.work-item strong, #department-responsibility, .brief-row, #research-brief p) {
+    font-size: 15px;
+  }
+  #scifi-log-wall .log-msg {
+    font-size: 14px;
+  }
+  #scifi-log-wall .scifi-log-line {
+    grid-template-columns: 70px 54px minmax(0, 1fr);
+  }
+  #scifi-log-wall
+    :is(.log-ts, .log-tag, .log-wall-sub, .log-ops-cell span, .log-mode-switch button, .log-pkt-count) {
+    font-size: 12px;
+  }
+}
+
+/* Leave blur on the individual cards. Preserve the phone's full-screen reading surface. */
+@media (min-width: 769px) {
+  :root:not([data-look]):not([data-theme]) #department-lens {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: radial-gradient(ellipse at 50% 47%, transparent 15%, #020a1466 64%, #02050def 100%);
+  }
+  :root:not([data-look]):not([data-theme])
+    #department-lens
+    :is(.map-topic-node, .map-portal-node, .lens-agent, .map-hub-node) {
+    background-color: #071221e8;
+  }
+  :root:not([data-look]):not([data-theme]) #department-lens .lens-title-block {
+    text-shadow:
+      0 1px 4px #02050d,
+      0 0 10px #02050d;
+  }
 }

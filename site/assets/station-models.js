@@ -65,7 +65,7 @@ const StationModels = (() => {
       const skin = i === 1 ? violet : teal;
       const rim = i === 1 ? iris : ice;
       const finishes = coarse ? [skin, rim, alloy, skin] : [alloy, skin, rim, alloy, skin, alloy];
-      band(model, coarse ? 16 : 36, phase => profile.map(([offset, wall]) => {
+      band(model, coarse ? 16 : 108, phase => profile.map(([offset, wall]) => {
         const latitude = .96 + wall;
         const radius = .74 / (1 - cos(latitude) * sin(phase));
         const azimuth = phase + longitude + .24 * offset;
@@ -90,7 +90,7 @@ const StationModels = (() => {
       const skin = sign < 0 ? teal : violet;
       const rim = sign < 0 ? ice : iris;
       const finishes = coarse ? [skin, rim, alloy, skin] : [alloy, skin, rim, alloy, skin, alloy];
-      band(model, coarse ? 16 : 32, phase => profile.map(([offset, radius]) => {
+      band(model, coarse ? 16 : 96, phase => profile.map(([offset, radius]) => {
         const angle = aperture + offset;
         const along = cos(angle), across = sin(angle) * cos(phase);
         return mount([radius * (sign * sin(tilt) * along + cos(tilt) * across),
@@ -121,8 +121,8 @@ const StationModels = (() => {
   // Directions are y-up here. Cache the spatial terms for the Canvas path.
   function breathingSurface(coarse) {
     const model = mesh();
-    const sectors = coarse ? 12 : 30;
-    const latitudes = coarse ? 7 : 15;
+    const sectors = coarse ? 12 : 120;
+    const latitudes = coarse ? 7 : 60;
     const north = vertex(model, [0, 1, 0]);
     const rows = [];
     for (let i = 1; i < latitudes; i++) {

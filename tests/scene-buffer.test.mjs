@@ -66,3 +66,48 @@ test('the published graph uploads exactly one point per sampled module', async (
   assert.ok(scene.geo.dagEdgeCount > 0 && scene.geo.dagEdgeCount <= 2 * graph.edges.length);
   assert.ok(buffers.stars.every(Number.isFinite));
 });
+
+test('station close-ups and honeycomb hulls keep finite unit normals and bounded geometry', async () => {
+  const context = vm.createContext({window: {}});
+  for (const file of ['station-models.js', 'frontier.js']) {
+    const code = await readFile(new URL('../site/assets/' + file, import.meta.url), 'utf8');
+    vm.runInContext(code, context);
+  }
+  // Exercise the same builders as WebGL without exporting internals in the browser.
+  vm.runInContext(source.replace('window.TrureGL = TrureGL;', 'window.build = buildWorldGeometries;'), context);
+  let buffer;
+  const geo = context.window.build({
+    createBuffer: () => ({}),
+    bindBuffer(_, next) { buffer = next; },
+    bufferData(_, data) { buffer.data = data; }
+  });
+  function checkMesh(mesh) {
+    const data = mesh.vbo.data;
+    assert.equal(data.length, mesh.vertCount * 7);
+    assert.equal(mesh.vertCount % 3, 0);
+    assert.ok(data.every(Number.isFinite));
+    for (let i = 0; i < data.length; i += 7) {
+      const length = Math.hypot(data[i + 3], data[i + 4], data[i + 5]);
+      assert.ok(Math.abs(length - 1) < 1e-4, 'unit normal at vertex ' + i / 7);
+    }
+  }
+  for (const key of ['dirCore','dirRing','verification','resShell','stuInner','plinth']) checkMesh(geo[key]);
+  assert.ok(geo.dirCore.vertCount / 3 >= 500 && geo.dirCore.vertCount / 3 < 1000);
+  assert.ok(geo.dirRing.vertCount / 3 >= 10000 && geo.dirRing.vertCount / 3 < 20000);
+  const triangleCount = parts => parts.reduce((sum, part) => sum + part.mesh.vertCount / 3, 0);
+  for (const [id, limit] of [['review', 16000], ['outreach', 3000], ['verification', 5000]]) {
+    const parts = geo.stationModels[id].parts;
+    for (const {mesh} of parts) checkMesh(mesh);
+    const count = triangleCount(parts);
+    assert.ok(count > limit / 2 && count < limit, id + ' triangle count: ' + count);
+  }
+  for (const docked of [0, 7, 240]) {
+    const model = vm.runInContext('Lean4HumanFrontier.vessel(240,' + docked + ')', context);
+    const hull = geo.hullMeshes(model);
+    assert.equal(hull.parts.length, Object.keys(model.parts).length);
+    for (const {mesh} of hull.parts) checkMesh(mesh);
+    const triangles = triangleCount(hull.parts);
+    if (docked === 7) assert.ok(triangles > 4000 && triangles < 6000);
+    assert.ok(triangles < 200000, 'hull triangle count: ' + triangles);
+  }
+});
