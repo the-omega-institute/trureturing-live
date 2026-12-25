@@ -1,6 +1,6 @@
 //! Native conversion of published atlas artifacts. Coordinates are presentation; edges retain source direction.
 use crate::{rows, text};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use live_harness::{publication::GithubApi, store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -603,16 +603,24 @@ fn atlas_bytes(
     Ok(raw)
 }
 
+fn archive_locations(read: impl FnOnce(&str, u64) -> Result<Vec<u8>>) -> Result<Value> {
+    // Match MAP_CAP in trureturing-pages/tools/publication-control/src/archive_store.rs.
+    const MAP_CAP: u64 = 8 * 1024 * 1024;
+    let bytes = read(
+        "https://www.trureturing.org/data/pages-archive-locations.v1.json",
+        MAP_CAP,
+    )
+    .context("reading the Pages archive location map")?;
+    serde_json::from_slice(&bytes).context("parsing the Pages archive location map")
+}
+
 pub fn sync(output: &Path) -> Result<()> {
     let api = GithubApi::new(String::new(), 0, None)?;
     let manifest: Value = serde_json::from_slice(&api.public_bytes(
         "https://www.trureturing.org/data/atlas-startup.v1.json",
         8 * 1024 * 1024,
     )?)?;
-    let locations: Value = serde_json::from_slice(&api.public_bytes(
-        "https://www.trureturing.org/data/pages-archive-locations.v1.json",
-        4 * 1024 * 1024,
-    )?)?;
+    let locations = archive_locations(|url, limit| Ok(api.public_bytes(url, limit)?))?;
     let read = |kind: &str| -> Result<Value> {
         let compressed = atlas_bytes(&manifest["fast"][kind], &locations, &|url, limit| {
             Ok(api.public_bytes(url, limit)?)
@@ -664,6 +672,35 @@ pub fn sync(output: &Path) -> Result<()> {
 #[cfg(test)]
 mod archive_tests {
     use super::*;
+
+    #[test]
+    fn archive_map_reader_accepts_the_full_pages_budget() {
+        let map = json!({
+            "schema_version": "pages-archive-locations.v1",
+            "repository": "the-omega-institute/trureturing-pages",
+            "objects": {}
+        });
+        let read_map = |size| {
+            archive_locations(|url, limit| {
+                assert_eq!(
+                    url,
+                    "https://www.trureturing.org/data/pages-archive-locations.v1.json"
+                );
+                ensure!(size <= limit, "response exceeds byte bound");
+                // JSON whitespace exercises the byte boundary without a large fixture.
+                let mut bytes = serde_json::to_vec(&map)?;
+                bytes.resize(size as usize, b' ');
+                Ok(bytes)
+            })
+        };
+        let pages_cap = 8 * 1024 * 1024;
+        assert_eq!(read_map(pages_cap).unwrap(), map);
+        let error = read_map(pages_cap + 1).unwrap_err();
+        assert_eq!(
+            error.root_cause().to_string(),
+            "response exceeds byte bound"
+        );
+    }
 
     #[test]
     fn published_coordinates_bind_the_two_atlas_inputs_to_exact_bytes() {
