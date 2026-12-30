@@ -70,6 +70,20 @@ Want the same scoped browser-authorized AI chat and voice guide on your own site
 
 See the full SDK documentation at [chronoaiproject.github.io/nyx-assistant-sdk/en/](https://chronoaiproject.github.io/nyx-assistant-sdk/en/) and the starter template guide in [trureturing-live-template](https://github.com/the-omega-institute/trureturing-live-template#add-an-ai-chat--voice-docent-with-nyxid).
 
+## Public page analytics
+
+GA4 接入代码已准备，当前默认关闭，不加载 Google 代码或发送统计请求。启用后的预期范围是首页文档加载；场景切换、助手输入和查询参数不计入页面浏览内容。GPC 或 DNT 开启时跳过。
+
+The GA4 integration is prepared but disabled by default: it loads no Google code and sends no analytics requests. When enabled, it is scoped to dashboard document loads, excluding scene changes, assistant input and URL parameters. GPC and DNT prevent the tag from loading.
+
+当前实现始终拒绝统计存储和广告授权。请求发送成功、未产生 GA Cookie，不代表 GA4 报表可用；Google 的行为建模需要足够的授权流量。启用前必须确认统计与同意方案，并以实际报表验收页面浏览及来源。参见 [Google 行为建模条件](https://support.google.com/analytics/answer/11161109?hl=en)。
+
+This implementation always denies analytics storage and advertising consent. Successful cookieless requests do not establish usable GA4 reports; Google's behavioral modeling requires sufficient consented traffic. Before enabling, confirm the measurement and consent approach and verify actual page-view and referrer reports. See [Google's modeling eligibility criteria](https://support.google.com/analytics/answer/11161109?hl=en).
+
+保持数据流的增强型衡量关闭。`site/assets/analytics-config.mjs` 中的 `enabled` 控制是否加载统计；修改后需重新发布。
+
+Keep enhanced measurement off for this stream. `enabled` in `site/assets/analytics-config.mjs` controls whether analytics loads; changes require republishing.
+
 ## Run locally
 
 The organization event foundation is a pinned source dependency at `vendor/live-harness` (upstream: [the-omega-institute/trureturing-live-template](https://github.com/the-omega-institute/trureturing-live-template)). Initialize it and build with the repository's Rust toolchain:
