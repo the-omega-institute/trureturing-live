@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { recordPage } from '../site/assets/analytics.mjs';
+import { analytics } from '../site/assets/analytics-config.mjs';
 
 const origin = 'https://live.trureturing.org';
 const id = 'G-FC9MS70EPJ';
+const enabledConfig = { ...analytics, enabled: true };
 
 function browser(url = '/?q=private#private') {
   const scripts = [];
@@ -26,10 +28,17 @@ test('the deployed dashboard includes exactly one analytics module', async () =>
   assert.equal(html.split('src="assets/analytics.mjs"').length, 2);
 });
 
-test('queues a single sanitized view after denying storage, even on repeated initialization', () => {
+test('the deployed configuration leaves public visits free of Google requests until reporting is verified', () => {
   const { win, scripts } = browser();
   recordPage(win);
-  recordPage(win);
+  assert.equal(scripts.length, 0);
+  assert.equal(win.dataLayer, undefined);
+});
+
+test('queues a single sanitized view after denying storage, even on repeated initialization', () => {
+  const { win, scripts } = browser();
+  recordPage(win, enabledConfig);
+  recordPage(win, enabledConfig);
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].src, 'https://www.googletagmanager.com/gtag/js?id=' + id);
   assert.equal(scripts[0].referrerPolicy, 'no-referrer');
@@ -56,14 +65,14 @@ test('skips non-production, unlisted paths, browser opt-outs and disabled config
   for (const url of ['https://preview.example/', 'http://' + new URL(origin).host + '/',
     '/auth/callback', '/not-public']) {
     const { win, scripts } = browser(url);
-    recordPage(win);
+    recordPage(win, enabledConfig);
     assert.equal(scripts.length, 0, url);
     assert.equal(win.dataLayer, undefined);
   }
   for (const prefs of [{ doNotTrack: '1' }, { globalPrivacyControl: true }]) {
     const { win, scripts } = browser();
     win.navigator = prefs;
-    recordPage(win);
+    recordPage(win, enabledConfig);
     assert.equal(scripts.length, 0);
   }
   const { win, scripts } = browser();
@@ -74,7 +83,7 @@ test('skips non-production, unlisted paths, browser opt-outs and disabled config
 test('a blocked script is nonfatal and reports no user data', t => {
   const { win, scripts } = browser();
   const log = t.mock.method(console, 'warn', () => {});
-  recordPage(win);
+  recordPage(win, enabledConfig);
   scripts[0].onerror();
   assert.equal(log.mock.calls.length, 1);
   assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /private/);

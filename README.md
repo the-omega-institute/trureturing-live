@@ -72,13 +72,17 @@ See the full SDK documentation at [chronoaiproject.github.io/nyx-assistant-sdk/e
 
 ## Public page analytics
 
-正式站每次加载首页时发送一次无 Cookie 的 GA4 页面浏览请求。场景切换、助手输入和查询参数不计入页面浏览内容。统计存储与广告授权默认拒绝，GPC 或 DNT 开启时不加载 Google 代码。
+GA4 接入代码已准备，当前默认关闭，不加载 Google 代码或发送统计请求。启用后的预期范围是首页文档加载；场景切换、助手输入和查询参数不计入页面浏览内容。GPC 或 DNT 开启时跳过。
 
-The production dashboard sends a cookieless GA4 page view on document load. Scene changes, assistant input and URL parameters are excluded. Analytics storage and advertising consent remain denied. GPC and DNT prevent the tag from loading.
+The GA4 integration is prepared but disabled by default: it loads no Google code and sends no analytics requests. When enabled, it is scoped to dashboard document loads, excluding scene changes, assistant input and URL parameters. GPC and DNT prevent the tag from loading.
 
-保持数据流的增强型衡量关闭。将 `site/assets/analytics-config.mjs` 中的 `enabled` 设为 `false` 并重新发布，即可停用。
+当前实现始终拒绝统计存储和广告授权。请求发送成功、未产生 GA Cookie，不代表 GA4 报表可用；Google 的行为建模需要足够的授权流量。启用前必须确认统计与同意方案，并以实际报表验收页面浏览及来源。参见 [Google 行为建模条件](https://support.google.com/analytics/answer/11161109?hl=en)。
 
-Keep enhanced measurement off for this stream. To disable the tag, set `enabled` to `false` in `site/assets/analytics-config.mjs` and republish.
+This implementation always denies analytics storage and advertising consent. Successful cookieless requests do not establish usable GA4 reports; Google's behavioral modeling requires sufficient consented traffic. Before enabling, confirm the measurement and consent approach and verify actual page-view and referrer reports. See [Google's modeling eligibility criteria](https://support.google.com/analytics/answer/11161109?hl=en).
+
+保持数据流的增强型衡量关闭。`site/assets/analytics-config.mjs` 中的 `enabled` 控制是否加载统计；修改后需重新发布。
+
+Keep enhanced measurement off for this stream. `enabled` in `site/assets/analytics-config.mjs` controls whether analytics loads; changes require republishing.
 
 ## Run locally
 
