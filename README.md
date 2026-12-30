@@ -70,6 +70,16 @@ Want the same scoped browser-authorized AI chat and voice guide on your own site
 
 See the full SDK documentation at [chronoaiproject.github.io/nyx-assistant-sdk/en/](https://chronoaiproject.github.io/nyx-assistant-sdk/en/) and the starter template guide in [trureturing-live-template](https://github.com/the-omega-institute/trureturing-live-template#add-an-ai-chat--voice-docent-with-nyxid).
 
+## Public page analytics
+
+正式站每次加载首页时发送一次无 Cookie 的 GA4 页面浏览请求。场景切换、助手输入和查询参数不计入页面浏览内容。统计存储与广告授权默认拒绝，GPC 或 DNT 开启时不加载 Google 代码。
+
+The production dashboard sends a cookieless GA4 page view on document load. Scene changes, assistant input and URL parameters are excluded. Analytics storage and advertising consent remain denied. GPC and DNT prevent the tag from loading.
+
+保持数据流的增强型衡量关闭。将 `site/assets/analytics-config.mjs` 中的 `enabled` 设为 `false` 并重新发布，即可停用。
+
+Keep enhanced measurement off for this stream. To disable the tag, set `enabled` to `false` in `site/assets/analytics-config.mjs` and republish.
+
 ## Run locally
 
 The organization event foundation is a pinned source dependency at `vendor/live-harness` (upstream: [the-omega-institute/trureturing-live-template](https://github.com/the-omega-institute/trureturing-live-template)). Initialize it and build with the repository's Rust toolchain:
